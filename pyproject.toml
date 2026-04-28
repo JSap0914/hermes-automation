@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "social-agent"
+version = "0.1.0"
+description = "Local ledger-centered autonomous social and Discord agent orchestrator"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{name = "Local Operator"}]
+dependencies = []
+
+[project.optional-dependencies]
+dev = []
+
+[project.scripts]
+social-agent = "social_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

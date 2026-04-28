@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+PYTHON_BIN="${PYTHON:-$(command -v python3.12 || command -v python3)}"
+"$PYTHON_BIN" -m venv .venv
+. .venv/bin/activate
+pip install -e .[dev]
+python -m social_agent migrate
+python -m social_agent doctor

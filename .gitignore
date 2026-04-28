@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local credentials/runtime
+.env
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+logs/
+memory/raw/
+memory/wiki/
+memory/*.jsonl
+.oauth/
+.token-cache/
+*.session
+
+# Generated/private artifacts
+screenshots/
+artifacts/
+downloads/
+tmp/
+.temp/
+*.tmp
+
+# Keep OMX planning/state local by default
+.omx/state/
+.omx/logs/
+
+.omx/
+
+.local/

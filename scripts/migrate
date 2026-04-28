@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+PYTHON_BIN="${PYTHON:-$(command -v python3.12 || command -v python3)}"
+"$PYTHON_BIN" -m social_agent migrate "$@"
