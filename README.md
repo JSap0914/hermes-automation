@@ -9,6 +9,9 @@ A local-first Python 3.12 daemon for drafting Korean casual/comedic social posts
 - Live X/Threads/Instagram paths exist only behind adapter readiness and `live_enabled` gates.
 - Discord automation uses bot/channel allowlists only; no selfbots or arbitrary shell commands.
 - Public posts require source provenance and policy checks.
+- Memory, research, and messaging providers store profile IDs/artifact paths only; OAuth/API/cookie secrets are rejected or redacted.
+- Agent/Hermes-origin memory writes are ledgered as `agent_memory_write` actions, and messaging ingress becomes `control_command` actions before tasks run.
+- Optional Agent Messenger / Hermes messaging wrappers are disabled by default; desktop-token extraction, cookie browsing, private-session writes, and anti-bot bypass modes stay off.
 
 ## Fresh clone setup
 
