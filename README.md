@@ -40,4 +40,11 @@ python -m social_agent import-memory --input memory-export.json
 
 ## Live adapters
 
-Live social posting is disabled until all readiness checks are true and the operator enables a specific adapter. X/Threads `publish_post`/`reply_to_post` and Instagram `publish_post` use the same ledger, approval, readiness, idempotency, and policy paths.
+Live social posting is disabled until all readiness checks are true and the operator enables a specific adapter. X `publish_post` and `reply_to_post` use the same ledger, approval, readiness, idempotency, and policy paths.
+
+
+## Hermes/provider gateway
+
+`social_agent.brain` exposes the `BrainProvider` boundary with `HermesGateway`, `CodexCliProvider`, and `ClaudeCliProvider` implementations. These wrappers create ledger-backed `agent_tool_call`/`agent_draft` actions before invoking any local CLI, pass prompts through stdin, and persist only redacted artifact paths plus prompt/result digests in SQLite. Configure local account sessions via profile identifiers such as `codex-local`, `claude-local`, or `hermes-local`; do not put OAuth refresh tokens, API keys, cookies, or bearer tokens in config.
+
+Tests use `FakeProcessRunner`/`FakeHermesGateway`, so no live Hermes, Codex, Claude, or social-account action is required for default verification.
