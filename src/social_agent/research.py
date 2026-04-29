@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 from urllib.parse import urlparse
 from typing import Any, Protocol
 
 from .ledger import ActionLedger
+from .memory import redact_secrets
 from .models import ActionType, Platform, Sink, SourceProvenance, SourceType, Target, TrustLevel, make_action, new_id
 from .policy import PolicyGate
 
@@ -18,76 +21,136 @@ class Inspiration:
     provenance: SourceProvenance
 
 
+class ResearchError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
-class ResearchResult:
+class ResearchQuery:
+    query: str
+    provider_profile_id: str = "public-default"
+    allowed_domains: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ResearchSource:
     source_id: str
     title: str
     url: str
     text: str
     provenance: SourceProvenance
-    trust_level: str
+    provider: str
+    artifact_path: str | None = None
 
 
 class ResearchProvider(Protocol):
-    def search(self, query: str, *, limit: int = 5) -> list[ResearchResult]: ...
-    def ingest(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchResult: ...
+    def search(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]: ...
+
+    def ingest_public_source(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchSource: ...
+
+
+def _reject_private_or_unsafe_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ResearchError("research provider accepts only public http(s) URLs")
+    if parsed.username or parsed.password:
+        raise ResearchError("credential-bearing URLs are not allowed")
+    host = (parsed.hostname or "").lower()
+    if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
+        raise ResearchError("private/local research URLs are disabled by default")
+
+
+def _reject_secret_like_profile(profile_id: str) -> None:
+    redacted, changed = redact_secrets(profile_id)
+    if changed or redacted != profile_id or any(marker in profile_id.lower() for marker in ("cookie", "bearer ", "oauth", "token=", "password=")):
+        raise ResearchError("provider profile IDs must be labels, not OAuth/API/cookie secrets")
 
 
 class SafePublicResearchProvider:
-    """Default provenance-only research provider; no authenticated scraping or browser bypass."""
+    """Default no-network research provider that records public sources.
 
-    def __init__(self, ledger: ActionLedger, *, allow_network: bool = False) -> None:
+    A caller may pass a deterministic ``search_backend`` for tests or an
+    approved public API client. The provider rejects authenticated/cookie/local
+    URLs and always persists returned items as ledger sources with provenance
+    before handing them to drafting code.
+    """
+
+    name = "safe_public_research"
+
+    def __init__(
+        self,
+        ledger: ActionLedger,
+        *,
+        provider_profile_id: str = "public-default",
+        search_backend: Callable[[str, int], list[dict[str, str]]] | None = None,
+    ) -> None:
+        _reject_secret_like_profile(provider_profile_id)
         self.ledger = ledger
-        self.allow_network = allow_network
+        self.provider_profile_id = provider_profile_id
+        self.search_backend = search_backend
 
-    def ingest(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchResult:
-        parsed = urlparse(url)
-        if parsed.scheme not in {"http", "https"}:
-            raise ValueError("research provider accepts only public http(s) sources")
+    def search(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]:
+        q = query if isinstance(query, ResearchQuery) else ResearchQuery(str(query), self.provider_profile_id)
+        _reject_secret_like_profile(q.provider_profile_id)
+        if self.search_backend is None:
+            rows = [
+                {
+                    "url": f"https://example.com/research/{new_id('query')}",
+                    "title": f"Public research result for {q.query[:80]}",
+                    "text": f"Deterministic public research placeholder for query: {q.query}",
+                }
+            ]
+        else:
+            rows = self.search_backend(q.query, limit)
+        sources: list[ResearchSource] = []
+        allowed_domains = {d.lower() for d in q.allowed_domains}
+        for row in rows[:limit]:
+            url = row.get("url", "")
+            _reject_private_or_unsafe_url(url)
+            host = (urlparse(url).hostname or "").lower()
+            if allowed_domains and host not in allowed_domains:
+                raise ResearchError(f"research result outside allowed domains: {host}")
+            sources.append(self.ingest_public_source(url=url, title=row.get("title", url), text=row.get("text", ""), trust_level=TrustLevel.UNVERIFIED))
+        return sources
+
+    def ingest_public_source(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchSource:
+        _reject_private_or_unsafe_url(url)
+        safe_text, redacted = redact_secrets(text)
         source_id = new_id("src")
         provenance = SourceProvenance(SourceType.PUBLIC_WEB, trust_level, (Sink.MEMORY, Sink.DRAFT, Sink.PUBLIC_POST), source_url=url, title=title)
         self.ledger.append_source(
             source_id=source_id,
             source_type=provenance.source_type.value,
             trust_level=provenance.trust_level.value,
-            content=text,
+            content=safe_text,
             allowed_sinks=[sink.value for sink in provenance.allowed_sinks],
             url=url,
             title=title,
         )
-        return ResearchResult(source_id, title, url, text, provenance, provenance.trust_level.value)
-
-    def search(self, query: str, *, limit: int = 5) -> list[ResearchResult]:
-        # The default provider intentionally avoids network access unless a caller injects
-        # fetched public text through ingest(); this keeps CI and dry-runs side-effect free.
-        return [
-            self.ingest(
-                url=f"https://example.com/research/{new_id('q')}",
-                title=f"Public research placeholder for {query[:40]}",
-                text=f"Public source summary for query: {query}",
-                trust_level=TrustLevel.UNVERIFIED,
-            )
-            for _ in range(max(0, min(limit, 5)))
-        ]
-
-    def assert_public_sink_allowed(self, result: ResearchResult) -> None:
-        if not result.provenance.allows(Sink.PUBLIC_POST):
-            raise PermissionError("research source is not allowed for public posting")
-        if result.provenance.trust_level not in {TrustLevel.VERIFIED, TrustLevel.UNVERIFIED}:
-            raise PermissionError("research source lacks public-post provenance/trust metadata")
+        return ResearchSource(source_id, title, url, safe_text, provenance, self.name, artifact_path=None if not redacted else f"ledger://sources/{source_id}")
 
 
-class InsaneSearchSandbox(SafePublicResearchProvider):
-    def __init__(self, ledger: ActionLedger, *, enabled: bool = False, allow_bypass_modes: bool = False) -> None:
-        super().__init__(ledger, allow_network=False)
+class InsaneSearchSandboxProvider:
+    """Optional wrapper placeholder that keeps risky search modes disabled."""
+
+    name = "insane_search_sandbox"
+
+    def __init__(self, delegate: SafePublicResearchProvider, *, enabled: bool = False, allow_bypass_modes: bool = False) -> None:
+        self.delegate = delegate
         self.enabled = enabled
-        if allow_bypass_modes:
-            raise ValueError("anti-bot bypass/identity-spoofing modes are disabled by default and unsupported here")
+        self.allow_bypass_modes = allow_bypass_modes
 
-    def search(self, query: str, *, limit: int = 5) -> list[ResearchResult]:
+    def search(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]:
         if not self.enabled:
-            raise PermissionError("insane-search sandbox is disabled by default")
-        return super().search(query, limit=limit)
+            raise ResearchError("insane-search sandbox is disabled by default")
+        if self.allow_bypass_modes:
+            raise ResearchError("anti-bot bypass/identity-spoofing modes are not permitted")
+        return self.delegate.search(query, limit=limit)
+
+    def ingest_public_source(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchSource:
+        if not self.enabled:
+            raise ResearchError("insane-search sandbox is disabled by default")
+        return self.delegate.ingest_public_source(url=url, title=title, text=text, trust_level=trust_level)
 
 
 class ResearchPipeline:
@@ -96,21 +159,8 @@ class ResearchPipeline:
         self.policy = policy
 
     def ingest_public_source(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> Inspiration:
-        parsed = urlparse(url)
-        if parsed.scheme not in {"http", "https"}:
-            raise ValueError("only public http(s) sources are accepted")
-        source_id = new_id("src")
-        provenance = SourceProvenance(SourceType.PUBLIC_WEB, trust_level, (Sink.MEMORY, Sink.DRAFT, Sink.PUBLIC_POST))
-        self.ledger.append_source(
-            source_id=source_id,
-            source_type=getattr(provenance.source_type, "value", provenance.source_type),
-            trust_level=getattr(provenance.trust_level, "value", provenance.trust_level),
-            content=text,
-            allowed_sinks=[getattr(sink, "value", sink) for sink in provenance.allowed_sinks],
-            url=url,
-            title=title,
-        )
-        return Inspiration(source_id, title, url, text, provenance)
+        source = SafePublicResearchProvider(self.ledger).ingest_public_source(url=url, title=title, text=text, trust_level=trust_level)
+        return Inspiration(source.source_id, source.title, source.url, source.text, source.provenance)
 
     def draft_korean_variants(self, inspiration: Inspiration, *, count: int = 3) -> list[str]:
         topic = inspiration.title.strip() or inspiration.text[:40]

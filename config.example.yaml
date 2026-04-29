@@ -113,6 +113,29 @@ adapters:
     live_enabled: false
     owner_ids: ["owner"]
 
+memory:
+  provider: wiki
+  provider_profile_id: local-wiki
+  require_ledger_for_agent_writes: true
+
+research:
+  provider: safe_public
+  provider_profile_id: public-default
+  allow_authenticated_scraping: false
+  allow_cookie_browsing: false
+  insane_search_enabled: false
+  allow_bypass_modes: false
+
+messaging:
+  hermes_gateway_enabled: false
+  agent_messenger_enabled: false
+  provider_profile_id: messaging-default
+  allow_desktop_token_extraction: false
+
+experimental:
+  private_session_enabled: false
+  experimental_cookie_write: false
+
 agents:
   allowed:
     - name: codex-local
