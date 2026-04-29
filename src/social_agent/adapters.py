@@ -28,6 +28,21 @@ class AdapterResult:
         return data
 
 
+class FakeSocialHttpTransport:
+    """Fake HTTP transport that records calls without touching the network."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    @property
+    def write_count(self) -> int:
+        return len(self.calls)
+
+    def post(self, endpoint: str, payload: dict[str, Any], *, idempotency_key: str, correlation_id: str | None = None) -> dict[str, Any]:
+        self.calls.append({"endpoint": endpoint, "payload": payload, "idempotency_key": idempotency_key, "correlation_id": correlation_id})
+        return {"ok": True, "remote_id": f"fake-{len(self.calls)}", "endpoint": endpoint}
+
+
 class SideEffectAdapter(Protocol):
     def execute(self, envelope: ActionEnvelope) -> dict[str, Any]: ...
 
@@ -39,6 +54,15 @@ def _readiness_ok(readiness: dict[str, bool] | bool | None) -> bool:
         return readiness
     required = {"docs_reviewed", "scopes_documented", "mocked_tests_passed", "dry_run_preview_passed", "policy_wired", "rate_limits_configured", "idempotency_tests_passed", "manual_live_enable"}
     return all(bool(readiness.get(k, False)) for k in required)
+
+
+def _missing_readiness(readiness: dict[str, bool] | bool | None) -> list[str]:
+    required = ["docs_reviewed", "scopes_documented", "mocked_tests_passed", "dry_run_preview_passed", "policy_wired", "rate_limits_configured", "idempotency_tests_passed", "manual_live_enable"]
+    if readiness is True:
+        return []
+    if not isinstance(readiness, dict):
+        return required
+    return [key for key in required if not readiness.get(key, False)]
 
 
 class DryRunAdapter:
@@ -162,6 +186,99 @@ class MockThreadsAdapter(MockSocialAdapter):
         return data
 
 
+class OfficialSocialAdapter:
+    """Ledger-gated official social API adapter skeleton with dry-run and fake transport paths."""
+
+    platform: Platform = Platform.LOCAL
+    name = "official"
+    endpoint = "/publish"
+
+    def __init__(self, ledger: ActionLedger, config: AdapterConfig | None = None, *, transport: FakeSocialHttpTransport | None = None) -> None:
+        self.ledger = ledger
+        self.config = config or AdapterConfig()
+        self.transport = transport or FakeSocialHttpTransport()
+        self._executed: set[str] = set()
+
+    def render_preview(self, envelope: ActionEnvelope) -> AdapterResult:
+        self._ensure_ledgered(envelope)
+        if envelope.target.platform != self.platform:
+            raise AdapterError(f"{self.name} adapter requires {self.platform.value} envelope")
+        payload = self._payload(envelope, network_write=False)
+        payload["preview"] = True
+        self.ledger.record_adapter_result(envelope, self.name, payload)
+        return AdapterResult(True, True, self.name, None, payload)
+
+    def execute(self, envelope: ActionEnvelope) -> dict[str, Any]:
+        self._ensure_ledgered(envelope)
+        if envelope.target.platform != self.platform:
+            raise AdapterError(f"{self.name} adapter requires {self.platform.value} envelope")
+        if envelope.mode != "live":
+            return self.render_preview(envelope).payload
+        state = self.ledger.state(envelope.action_id)
+        if state not in {"approved_for_live", "executing", "scheduled"} or envelope.approval.state not in {ApprovalState.APPROVED_FOR_LIVE, ApprovalState.EXECUTING, ApprovalState.SCHEDULED}:
+            raise AdapterError("live official adapter blocked: ledger action is not approved")
+        missing = _missing_readiness(self.config.readiness)
+        if not self.config.enabled or not self.config.live_enabled or missing:
+            raise AdapterError(f"live official adapter blocked: readiness incomplete ({', '.join(missing) or 'adapter disabled'})")
+        key = envelope.execution["idempotency_key"]
+        if key in self._executed:
+            raise AdapterError("duplicate idempotency key")
+        self._executed.add(key)
+        correlation_id = envelope.metadata.get("correlation_id")
+        remote = self.transport.post(self.endpoint, self._payload(envelope, network_write=True), idempotency_key=key, correlation_id=correlation_id)
+        payload = {**self._payload(envelope, network_write=True), "remote_id": remote.get("remote_id"), "correlation_id": correlation_id}
+        self.ledger.record_adapter_result(envelope, self.name, payload)
+        return payload
+
+    def _ensure_ledgered(self, envelope: ActionEnvelope) -> None:
+        try:
+            self.ledger.state(envelope.action_id)
+        except LedgerError as exc:
+            raise AdapterError("external side effects require an action ledger record") from exc
+
+    def _payload(self, envelope: ActionEnvelope, *, network_write: bool) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "dry_run": not network_write,
+            "adapter": self.name,
+            "platform": self.platform.value,
+            "action_type": envelope.action_type.value,
+            "text": envelope.content.text,
+            "content_hash": envelope.content.content_hash,
+            "idempotency_key": envelope.execution["idempotency_key"],
+            "correlation_id": envelope.metadata.get("correlation_id"),
+            "network_write": network_write,
+        }
+
+
+class XOfficialAdapter(OfficialSocialAdapter):
+    platform = Platform.X
+    name = "x_official"
+    endpoint = "/2/tweets"
+
+    def publish_post(self, envelope: ActionEnvelope) -> AdapterResult:
+        result = self.execute(envelope)
+        return AdapterResult(True, result["dry_run"], self.name, result.get("remote_id"), result)
+
+    def reply_to_post(self, envelope: ActionEnvelope) -> AdapterResult:
+        if envelope.action_type != ActionType.REPLY_TO_POST:
+            raise AdapterError("x reply_to_post requires reply_to_post envelope")
+        result = self.execute(envelope)
+        return AdapterResult(True, result["dry_run"], self.name, result.get("remote_id"), result)
+
+
+class ThreadsOfficialAdapter(OfficialSocialAdapter):
+    platform = Platform.THREADS
+    name = "threads_official"
+    endpoint = "/threads/publish"
+
+
+class InstagramOfficialAdapter(OfficialSocialAdapter):
+    platform = Platform.INSTAGRAM
+    name = "instagram_graph_official"
+    endpoint = "/instagram/content_publish"
+
+
 class MockDiscordAdapter:
     name = "discord"
 
@@ -209,6 +326,7 @@ class Executor:
         self.dry_run = DryRunAdapter()
         self.x = MockXAdapter(ledger, readiness=config.adapter("x").readiness, live_enabled=config.adapter("x").live_enabled)
         self.threads = MockThreadsAdapter(ledger, readiness=config.adapter("threads").readiness, live_enabled=config.adapter("threads").live_enabled)
+        self.instagram = InstagramOfficialAdapter(ledger, config.adapter("instagram"))
         self.discord = MockDiscordAdapter(ledger, config.adapter("discord"))
 
     def execute(self, action_id: str) -> AdapterResult:
@@ -230,6 +348,9 @@ class Executor:
         elif env.platform == "threads":
             result = self.threads.execute(executing)
             adapter = "threads"
+        elif env.platform == "instagram":
+            result = self.instagram.execute(executing)
+            adapter = "instagram_graph_official"
         elif env.platform == "discord":
             result = self.discord.execute(executing)
             adapter = "discord"
