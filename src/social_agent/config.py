@@ -65,6 +65,35 @@ class PolicyConfig:
 
 
 @dataclass(slots=True)
+class BrainConfig:
+    provider: str = "hermes"
+    hermes_command: str = "hermes"
+    artifacts_dir: str = ".local/artifacts"
+    codex_profile_id: str = "codex-local"
+    claude_profile_id: str = "claude-local"
+
+
+@dataclass(slots=True)
+class MemoryConfig:
+    provider: str = "wiki"
+    wiki_dir: str = "memory/wiki"
+
+
+@dataclass(slots=True)
+class ResearchConfig:
+    provider: str = "safe_public"
+    allow_network: bool = False
+    insane_search_enabled: bool = False
+
+
+@dataclass(slots=True)
+class ExperimentalConfig:
+    private_session_enabled: bool = False
+    experimental_cookie_write: bool = False
+    anti_bot_bypass_enabled: bool = False
+
+
+@dataclass(slots=True)
 class AgentDirectoryEntry:
     name: str
     channel_id: str
@@ -76,6 +105,10 @@ class AgentDirectoryEntry:
 class AppConfig:
     runtime: RuntimeConfig
     policy: PolicyConfig
+    brain: BrainConfig
+    memory: MemoryConfig
+    research: ResearchConfig
+    experimental: ExperimentalConfig
     adapters: dict[str, AdapterConfig]
     agents: list[AgentDirectoryEntry]
 
@@ -87,6 +120,10 @@ class AppConfig:
         paused: bool = False,
         runtime: RuntimeConfig | None = None,
         policy: PolicyConfig | None = None,
+        brain: BrainConfig | None = None,
+        memory: MemoryConfig | None = None,
+        research: ResearchConfig | None = None,
+        experimental: ExperimentalConfig | None = None,
         adapters: dict[str, AdapterConfig] | None = None,
         agents: list[AgentDirectoryEntry] | None = None,
     ) -> None:
@@ -94,9 +131,14 @@ class AppConfig:
         if database_path is not None:
             self.runtime.database_path = str(database_path)
         self.policy = policy or PolicyConfig()
+        self.brain = brain or BrainConfig()
+        self.memory = memory or MemoryConfig()
+        self.research = research or ResearchConfig()
+        self.experimental = experimental or ExperimentalConfig()
         self.adapters = adapters or {
             "x": AdapterConfig(),
             "threads": AdapterConfig(),
+            "instagram": AdapterConfig(),
             "discord": AdapterConfig(enabled=True, allowed_channels=["dev-agent-test", "control"], allowed_users=["owner"]),
             "telegram": AdapterConfig(enabled=True, owner_ids=["owner"]),
         }
@@ -188,6 +230,22 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
     for key in PolicyConfig.__dataclass_fields__:
         if key in policy:
             setattr(cfg.policy, key, policy[key])
+    brain = data.get("brain", {})
+    for key in BrainConfig.__dataclass_fields__:
+        if key in brain:
+            setattr(cfg.brain, key, brain[key])
+    memory = data.get("memory", {})
+    for key in MemoryConfig.__dataclass_fields__:
+        if key in memory:
+            setattr(cfg.memory, key, memory[key])
+    research = data.get("research", {})
+    for key in ResearchConfig.__dataclass_fields__:
+        if key in research:
+            setattr(cfg.research, key, research[key])
+    experimental = data.get("experimental", {})
+    for key in ExperimentalConfig.__dataclass_fields__:
+        if key in experimental:
+            setattr(cfg.experimental, key, experimental[key])
     adapters = data.get("adapters", {})
     for name, adata in adapters.items():
         adapter = cfg.adapter(name)
