@@ -247,6 +247,8 @@ def _parse_scalar(value: str) -> Any:
         return True
     if value.lower() == "false":
         return False
+    if value.lower() in {"null", "none"}:
+        return None
     if value.startswith("[") and value.endswith("]"):
         inner = value[1:-1].strip()
         if not inner:
