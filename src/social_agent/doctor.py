@@ -28,5 +28,6 @@ def run_doctor(config: AppConfig) -> dict[str, Any]:
     add("discord_credentials", bool(os.environ.get("DISCORD_BOT_TOKEN")), "missing is ok for dry-run" if not os.environ.get("DISCORD_BOT_TOKEN") else "present")
     add("x_readiness", config.adapter("x").ready_for_live(), "live gated until all readiness flags true")
     add("threads_readiness", config.adapter("threads").ready_for_live(), "live gated until all readiness flags true")
+    add("instagram_readiness", config.adapter("instagram").ready_for_live(), "live gated until all readiness flags true")
     add("command_surface", bool(config.adapter("telegram").enabled or config.adapter("discord").enabled), "telegram/discord control plane configured")
     return {"ok": all(c["ok"] or "missing is ok" in c["detail"] or "live gated" in c["detail"] for c in checks), "checks": checks}

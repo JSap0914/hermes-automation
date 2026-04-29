@@ -65,8 +65,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.config)
         cfg.runtime.database_path = str(args.db)
         migrate_database(args.db)
-        missing = [name for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "X_BEARER_TOKEN", "THREADS_ACCESS_TOKEN") if not os.environ.get(name)]
-        adapters = {name: ("ready" if cfg.adapter(name).can_live else "live disabled/not ready") for name in ("x", "threads", "discord", "telegram")}
+        missing = [name for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "X_BEARER_TOKEN", "THREADS_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN") if not os.environ.get(name)]
+        adapters = {name: ("ready" if cfg.adapter(name).can_live else "live disabled/not ready") for name in ("x", "threads", "instagram", "discord", "telegram")}
         payload = {"ok": True, "command": "doctor", "database": str(args.db), "credentials": f"missing: {', '.join(missing) if missing else 'none'}", "live": adapters, "disabled": [k for k, v in adapters.items() if "disabled" in v or "not ready" in v]}
         _emit(payload, True)
         return 0
