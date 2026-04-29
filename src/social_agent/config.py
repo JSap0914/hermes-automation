@@ -122,17 +122,34 @@ class AgentDirectoryEntry:
 
 
 @dataclass(slots=True)
-class BrainConfig:
-    enabled: bool = True
-    artifact_dir: str = ".local/social_agent/artifacts/brain"
-    hermes_command: list[str] = field(default_factory=lambda: ["hermes", "run"])
+class MemoryConfig:
+    provider: str = "wiki"
+    provider_profile_id: str = "local-wiki"
+    require_ledger_for_agent_writes: bool = True
 
 
 @dataclass(slots=True)
-class ProviderConfig:
-    profile_id: str | None = None
-    command: list[str] = field(default_factory=list)
-    timeout_seconds: int = 1800
+class ResearchConfig:
+    provider: str = "safe_public"
+    provider_profile_id: str = "public-default"
+    allow_authenticated_scraping: bool = False
+    allow_cookie_browsing: bool = False
+    insane_search_enabled: bool = False
+    allow_bypass_modes: bool = False
+
+
+@dataclass(slots=True)
+class MessagingConfig:
+    hermes_gateway_enabled: bool = False
+    agent_messenger_enabled: bool = False
+    provider_profile_id: str = "messaging-default"
+    allow_desktop_token_extraction: bool = False
+
+
+@dataclass(slots=True)
+class ExperimentalConfig:
+    private_session_enabled: bool = False
+    experimental_cookie_write: bool = False
 
 
 @dataclass(slots=True, init=False)
@@ -146,8 +163,10 @@ class AppConfig:
     experimental: ExperimentalConfig
     adapters: dict[str, AdapterConfig]
     agents: list[AgentDirectoryEntry]
-    brain: BrainConfig
-    providers: dict[str, ProviderConfig]
+    memory: MemoryConfig
+    research: ResearchConfig
+    messaging: MessagingConfig
+    experimental: ExperimentalConfig
 
     def __init__(
         self,
@@ -164,8 +183,10 @@ class AppConfig:
         experimental: ExperimentalConfig | None = None,
         adapters: dict[str, AdapterConfig] | None = None,
         agents: list[AgentDirectoryEntry] | None = None,
-        brain: BrainConfig | None = None,
-        providers: dict[str, ProviderConfig] | None = None,
+        memory: MemoryConfig | None = None,
+        research: ResearchConfig | None = None,
+        messaging: MessagingConfig | None = None,
+        experimental: ExperimentalConfig | None = None,
     ) -> None:
         self.runtime = runtime or RuntimeConfig(dry_run_default=dry_run_default, paused=paused)
         if database_path is not None:
@@ -188,12 +209,10 @@ class AppConfig:
             "telegram": AdapterConfig(enabled=True, owner_ids=["owner"]),
         }
         self.agents = agents or [AgentDirectoryEntry("codex-local", "dev-agent-test")]
-        self.brain = brain or BrainConfig()
-        self.providers = providers or {
-            "codex_cli": ProviderConfig(profile_id="codex-local", command=["codex", "exec"]),
-            "claude_cli": ProviderConfig(profile_id="claude-local", command=["claude", "--print"]),
-            "hermes": ProviderConfig(profile_id="hermes-local", command=list(self.brain.hermes_command)),
-        }
+        self.memory = memory or MemoryConfig()
+        self.research = research or ResearchConfig()
+        self.messaging = messaging or MessagingConfig()
+        self.experimental = experimental or ExperimentalConfig()
 
     def adapter(self, name: str) -> AdapterConfig:
         return self.adapters.setdefault(name, AdapterConfig())
