@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PYTHON_BIN="${PYTHON:-$(command -v python3.12 || command -v python3)}"
+TMP_ROOT="${TMPDIR:-/tmp}/social-agent-verify-$$"
+DB_PATH="$TMP_ROOT/social-agent-verify.sqlite3"
+
+cleanup() {
+  rm -rf "$TMP_ROOT"
+}
+trap cleanup EXIT
+mkdir -p "$TMP_ROOT"
+
+"$PYTHON_BIN" -m compileall src tests
+PYTHONPATH=src "$PYTHON_BIN" -m unittest discover -s tests -v
+PYTHONPATH=src "$PYTHON_BIN" -m social_agent migrate --db "$DB_PATH"
+PYTHONPATH=src "$PYTHON_BIN" -m social_agent doctor --config config.example.yaml --db "$DB_PATH"
+SOCIAL_AGENT_LIVE_ENABLED=false PYTHONPATH=src "$PYTHON_BIN" -m social_agent run --dry-run --once --db "$DB_PATH"
