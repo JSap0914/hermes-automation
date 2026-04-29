@@ -101,24 +101,16 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS agent_provider_tasks (
-  task_id TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS agent_artifacts (
+  artifact_id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
   action_id TEXT NOT NULL,
-  provider_name TEXT NOT NULL,
-  provider_version TEXT NOT NULL,
-  status TEXT NOT NULL,
-  prompt_digest TEXT NOT NULL,
-  result_digest TEXT,
-  artifact_paths_json TEXT NOT NULL DEFAULT '[]',
-  allowed_tools_json TEXT NOT NULL DEFAULT '[]',
-  credential_profile_id TEXT,
-  correlation_id TEXT NOT NULL,
-  error TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  path TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  artifact_type TEXT NOT NULL DEFAULT 'result',
+  metadata_json TEXT DEFAULT '{}',
+  created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_agent_provider_tasks_action ON agent_provider_tasks(action_id);
 CREATE TABLE IF NOT EXISTS adapter_readiness (
   adapter TEXT PRIMARY KEY,
   docs_reviewed INTEGER NOT NULL DEFAULT 0,
@@ -159,6 +151,44 @@ MIGRATION_COLUMNS = {
         "correlation_id": "TEXT",
     },
 }
+
+
+AGENT_TASK_COLUMNS = {
+    "provider_name": "TEXT",
+    "provider_version": "TEXT",
+    "provider_profile_id": "TEXT",
+    "prompt_digest": "TEXT",
+    "result_digest": "TEXT",
+    "allowed_tools_json": "TEXT DEFAULT '[]'",
+    "artifact_paths_json": "TEXT DEFAULT '[]'",
+    "provenance_json": "TEXT DEFAULT '{}'",
+    "requester": "TEXT",
+    "correlation_id": "TEXT",
+    "metadata_json": "TEXT DEFAULT '{}'",
+}
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """Apply additive migrations that CREATE TABLE IF NOT EXISTS cannot cover."""
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(agent_tasks)").fetchall()}
+    for column, definition in AGENT_TASK_COLUMNS.items():
+        if column not in existing:
+            conn.execute(f"ALTER TABLE agent_tasks ADD COLUMN {column} {definition}")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_artifacts (
+          artifact_id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL,
+          action_id TEXT NOT NULL,
+          path TEXT NOT NULL,
+          digest TEXT NOT NULL,
+          artifact_type TEXT NOT NULL DEFAULT 'result',
+          metadata_json TEXT DEFAULT '{}',
+          created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))")
 
 
 AGENT_TASK_COLUMNS = {

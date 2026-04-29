@@ -297,29 +297,22 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
         if key in runtime:
             setattr(cfg.runtime, key, runtime[key])
     policy = data.get("policy", {})
-    for key in PolicyConfig.__dataclass_fields__:
-        if key in policy:
-            setattr(cfg.policy, key, policy[key])
+    _apply_dataclass_section(cfg.policy, policy)
     brain = data.get("brain", {})
-    if isinstance(brain, dict):
-        if "enabled" in brain:
-            cfg.brain.enabled = bool(brain["enabled"])
-        if "artifact_dir" in brain:
-            cfg.brain.artifact_dir = str(brain["artifact_dir"])
-        if isinstance(brain.get("hermes_command"), list):
-            cfg.brain.hermes_command = [str(part) for part in brain["hermes_command"]]
+    _apply_dataclass_section(cfg.brain, brain)
+    cfg.memory.wiki_dir = cfg.runtime.wiki_dir
+    memory = data.get("memory", {})
+    _apply_dataclass_section(cfg.memory, memory)
+    research = data.get("research", {})
+    _apply_dataclass_section(cfg.research, research)
+    experimental = data.get("experimental", {})
+    _apply_dataclass_section(cfg.experimental, experimental)
     providers = data.get("providers", {})
-    if isinstance(providers, dict):
-        for name, pdata in providers.items():
-            if not isinstance(pdata, dict):
-                continue
-            provider = cfg.providers.setdefault(str(name), ProviderConfig())
-            if "profile_id" in pdata:
-                provider.profile_id = str(pdata["profile_id"])
-            if isinstance(pdata.get("command"), list):
-                provider.command = [str(part) for part in pdata["command"]]
-            if "timeout_seconds" in pdata:
-                provider.timeout_seconds = int(pdata["timeout_seconds"])
+    for name, pdata in providers.items():
+        provider = cfg.provider(name)
+        provider.provider_name = name
+        if isinstance(pdata, dict):
+            _apply_dataclass_section(provider, pdata)
     adapters = data.get("adapters", {})
     for name, adata in adapters.items():
         adapter = cfg.adapter(name)
