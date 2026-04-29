@@ -109,18 +109,6 @@ adapters:
       rate_limits_configured: false
       idempotency_tests_passed: false
       manual_live_enable: false
-  instagram:
-    enabled: false
-    live_enabled: false
-    readiness:
-      docs_reviewed: false
-      scopes_documented: false
-      mocked_tests_passed: false
-      dry_run_preview_passed: false
-      policy_wired: false
-      rate_limits_configured: false
-      idempotency_tests_passed: false
-      manual_live_enable: false
   discord:
     enabled: true
     live_enabled: false
