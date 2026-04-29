@@ -61,18 +61,18 @@ class LedgerExecutorTests(unittest.TestCase):
     def test_live_adapter_requires_approved_for_live_and_readiness(self):
         env = self.make_env(mode="live", state=ApprovalState.DRY_RUN_READY)
         self.ledger.create_action(env)
-        adapter = MockSocialAdapter(Platform.X, readiness=True, live_enabled=True)
+        adapter = MockSocialAdapter(Platform.X, readiness=True, live_enabled=True, ledger=self.ledger)
         with self.assertRaises(AdapterError):
             adapter.execute(env)
         approved = self.ledger.transition(env.action_id, ApprovalState.APPROVED_FOR_LIVE, approver="owner")
-        blocked_adapter = MockSocialAdapter(Platform.X, readiness=False, live_enabled=False)
+        blocked_adapter = MockSocialAdapter(Platform.X, readiness=False, live_enabled=False, ledger=self.ledger)
         with self.assertRaises(AdapterError):
             blocked_adapter.execute(approved)
 
     def test_mock_x_reply_supports_live_simulation_metadata(self):
         env = self.make_env(text="reply", mode="live", state=ApprovalState.APPROVED_FOR_LIVE, action_type=ActionType.REPLY_TO_POST, target=Target(Platform.X, "acct", post_id="post123"))
         self.ledger.create_action(env)
-        adapter = MockSocialAdapter(Platform.X, readiness=True, live_enabled=True)
+        adapter = MockSocialAdapter(Platform.X, readiness=True, live_enabled=True, ledger=self.ledger)
         result = adapter.execute(env)
         self.assertEqual(result["reply_to_post"], "post123")
         self.assertEqual(result["content_hash"], env.content.content_hash)
