@@ -94,6 +94,8 @@ class MockSocialAdapter:
         else:
             state = envelope.state
         if envelope.mode == "live":
+            if self.ledger is None:
+                raise AdapterError("external side effects require an action ledger record")
             if state not in {"approved_for_live", "scheduled", "executing"} or envelope.approval.state not in {ApprovalState.APPROVED_FOR_LIVE, ApprovalState.SCHEDULED, ApprovalState.EXECUTING}:
                 raise AdapterError("live adapter blocked: state is not approved")
             if not self.live_enabled or not _readiness_ok(self.readiness):
@@ -186,6 +188,15 @@ class MockDiscordAdapter:
             raise AdapterError("discord adapter requires discord envelope")
         if self.config.allowed_channels and envelope.target.account_or_channel_id not in self.config.allowed_channels:
             raise AdapterError("discord channel is not allowlisted")
+        if envelope.mode == "live":
+            if self.ledger is None:
+                raise AdapterError("external side effects require an action ledger record")
+            try:
+                state = self.ledger.state(envelope.action_id)
+            except LedgerError as exc:
+                raise AdapterError("external side effects require an action ledger record") from exc
+            if state not in {"approved_for_live", "scheduled", "executing"} or envelope.approval.state not in {ApprovalState.APPROVED_FOR_LIVE, ApprovalState.SCHEDULED, ApprovalState.EXECUTING}:
+                raise AdapterError("live adapter blocked: state is not approved")
         return {**DryRunAdapter(Platform.DISCORD).execute(envelope), "adapter": "discord"}
 
 
