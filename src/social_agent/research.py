@@ -42,6 +42,10 @@ class ResearchSource:
     provider: str
     artifact_path: str | None = None
 
+    @property
+    def trust_level(self) -> str:
+        return self.provenance.trust_level.value
+
 
 class ResearchProvider(Protocol):
     def search(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]: ...
@@ -134,6 +138,9 @@ class SafePublicResearchProvider:
         )
         return ResearchSource(source_id, title, url, safe_text, provenance, self.name, artifact_path=None if not redacted else f"ledger://sources/{source_id}")
 
+    def ingest(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchSource:
+        return self.ingest_public_source(url=url, title=title, text=text, trust_level=trust_level)
+
 
 class InsaneSearchSandboxProvider:
     """Optional wrapper placeholder that keeps risky search modes disabled."""
@@ -159,6 +166,19 @@ class InsaneSearchSandboxProvider:
         if not self.enabled:
             raise ResearchError("insane-search sandbox is disabled by default")
         return self.delegate.ingest_public_source(url=url, title=title, text=text, trust_level=trust_level)
+
+
+class InsaneSearchSandbox(InsaneSearchSandboxProvider):
+    def __init__(self, ledger: ActionLedger, *, enabled: bool = False, allow_bypass_modes: bool = False) -> None:
+        if allow_bypass_modes:
+            raise ValueError("anti-bot bypass/identity-spoofing modes are not permitted")
+        super().__init__(SafePublicResearchProvider(ledger), enabled=enabled, allow_bypass_modes=allow_bypass_modes)
+
+    def search(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]:
+        try:
+            return super().search(query, limit=limit)
+        except ResearchError as exc:
+            raise PermissionError(str(exc)) from exc
 
 
 class ResearchPipeline:

@@ -83,6 +83,9 @@ class OrchestratorTaskResult:
             "provider": self.provider.to_dict(),
         }
 
+    def __getitem__(self, key: str) -> Any:
+        return self.to_dict()[key]
+
 
 @runtime_checkable
 class BrainProvider(Protocol):
@@ -137,13 +140,24 @@ class FakeHermesGateway:
     def provider_metadata(self) -> ProviderMetadata:
         return self._provider
 
-    def create_task(self, prompt: str, allowed_tools: list[str] | tuple[str, ...], provenance: dict[str, Any] | SourceProvenance, requester: str) -> str:
+    def create_task(
+        self,
+        prompt: str,
+        allowed_tools: list[str] | tuple[str, ...],
+        provenance: dict[str, Any] | SourceProvenance,
+        requester: str,
+        credential_profile_id: str | None = None,
+    ) -> str:
         tools = [str(tool) for tool in allowed_tools]
         _validate_allowed_tools(tools)
         safe_prompt, redacted = sanitize_text(prompt)
         source_ids, source_provenance = _coerce_provenance(provenance)
         prompt_digest = stable_hash(safe_prompt)
         correlation_id = new_id("corr")
+        provider = self._provider
+        if credential_profile_id:
+            reject_secret_value("credential_profile_id", credential_profile_id)
+            provider = ProviderMetadata(self._provider.provider_name, self._provider.provider_version, credential_profile_id, self._provider.metadata)
         action = make_action(
             action_type=ActionType.AGENT_TOOL_CALL,
             target=Target(Platform.LOCAL, "hermes-gateway"),
@@ -154,10 +168,10 @@ class FakeHermesGateway:
             created_by=requester,
             mode="dry_run",
             metadata={
-                "provider": self._provider.to_dict(),
+                "provider": provider.to_dict(),
                 "allowed_tools": tools,
                 "prompt_digest": prompt_digest,
-                "credential_profile_id": self._provider.provider_profile_id,
+                "credential_profile_id": provider.provider_profile_id,
                 "correlation_id": correlation_id,
                 "redaction_applied": redacted,
             },
@@ -186,7 +200,7 @@ class FakeHermesGateway:
                     "queued",
                     self._provider.provider_name,
                     self._provider.provider_version,
-                    self._provider.provider_profile_id,
+                    provider.provider_profile_id,
                     prompt_digest,
                     None,
                     json.dumps(tools, sort_keys=True),
@@ -334,3 +348,30 @@ __all__ = [
     "ProviderMetadata",
     "TaskArtifact",
 ]
+
+
+class ProviderSecurityError(ValueError):
+    pass
+
+
+class _FakeLocalProvider:
+    provider_name = "local_cli"
+
+    def __init__(self, ledger: ActionLedger, *, profile_id: str = "local-profile") -> None:
+        try:
+            reject_secret_value("profile_id", profile_id)
+        except ValueError as exc:
+            raise ProviderSecurityError(str(exc)) from exc
+        self.ledger = ledger
+        self.profile_id = profile_id
+
+    def provider_metadata(self) -> dict[str, Any]:
+        return {"provider_name": self.provider_name, "profile_id": self.profile_id, "stores_raw_secret": False}
+
+
+class FakeCodexCliProvider(_FakeLocalProvider):
+    provider_name = "codex_cli"
+
+
+class FakeClaudeCliProvider(_FakeLocalProvider):
+    provider_name = "claude_cli"

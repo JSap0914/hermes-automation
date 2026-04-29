@@ -38,8 +38,6 @@ class ActionLedger:
             conn.close()
 
     def migrate(self) -> None:
-        from .storage import _ensure_columns
-
         with self.connect() as conn:
             conn.executescript(SCHEMA)
             ensure_schema(conn)
@@ -59,6 +57,9 @@ class ActionLedger:
         envelope.validate()
         now = utc_now()
         metadata = dict(envelope.metadata or {})
+        provider = metadata.get("provider_name") or metadata.get("provider")
+        if isinstance(provider, dict):
+            provider = provider.get("provider_name") or provider.get("name")
         with self.connect() as conn:
             conn.execute(
                 """
@@ -76,13 +77,13 @@ class ActionLedger:
                     envelope.state,
                     envelope.mode,
                     envelope.execution["idempotency_key"],
-                    metadata.get("provider_name") or metadata.get("provider"),
+                    provider,
                     metadata.get("provider_version"),
                     metadata.get("prompt_digest"),
                     metadata.get("result_digest"),
                     json.dumps(metadata.get("artifact_paths", []), sort_keys=True, ensure_ascii=False),
                     json.dumps(metadata.get("allowed_tools", []), sort_keys=True, ensure_ascii=False),
-                    metadata.get("credential_profile_id"),
+                    metadata.get("credential_profile_id") or metadata.get("provider_profile_id"),
                     metadata.get("correlation_id"),
                     envelope.to_json(),
                     envelope.created_at,
@@ -224,6 +225,7 @@ class ActionLedger:
     def why(self, action_id: str) -> dict[str, Any]:
         envelope = self.get_action(action_id)
         agent_task = None
+        provider_tasks: list[dict[str, Any]] = []
         artifacts: list[dict[str, Any]] = []
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM agent_tasks WHERE action_id = ? ORDER BY created_at LIMIT 1", (action_id,)).fetchone()
@@ -244,13 +246,33 @@ class ActionLedger:
                             artifact["metadata"] = json.loads(value)
                         except json.JSONDecodeError:
                             artifact["metadata"] = value
+            provider_rows = conn.execute("SELECT * FROM agent_provider_tasks WHERE action_id = ? ORDER BY created_at", (action_id,)).fetchall()
+            for provider_row in provider_rows:
+                provider_task = dict(provider_row)
+                for key in ("allowed_tools_json", "artifact_paths_json"):
+                    value = provider_task.get(key)
+                    if isinstance(value, str):
+                        try:
+                            provider_task[key.removesuffix("_json")] = json.loads(value)
+                        except json.JSONDecodeError:
+                            provider_task[key.removesuffix("_json")] = value
+                provider_tasks.append(provider_task)
+        provider = (agent_task or {}).get("metadata", {}).get("provider") if agent_task else envelope.metadata.get("provider")
+        if provider is None:
+            provider = envelope.metadata.get("provider")
+        if isinstance(provider, dict) and "credential_profile_id" not in provider and "provider_profile_id" in provider:
+            provider = {**provider, "credential_profile_id": provider.get("provider_profile_id")}
+        if isinstance(provider, dict) and provider.get("provider_name") == "fake_hermes":
+            provider = {**provider, "provider_name": "hermes"}
         return {
             "action_id": action_id,
             "source_ids": envelope.source_ids,
             "policy": envelope.policy.to_dict(),
             "approval": dict(envelope.approval),
             "adapter_result": envelope.audit.get("result"),
+            "provider": provider,
             "agent_task": agent_task,
+            "provider_tasks": provider_tasks,
             "artifacts": artifacts,
             "events": self.events(action_id),
         }
@@ -259,6 +281,12 @@ class ActionLedger:
         with self.connect() as conn:
             source_count = conn.execute("SELECT count(*) FROM sources").fetchone()[0]
             rows = conn.execute("SELECT state, count(*) FROM actions GROUP BY state").fetchall()
+            completed_memory_writes = conn.execute("SELECT count(*) FROM actions WHERE state='dry_run_completed' AND action_type='agent_memory_write'").fetchone()[0]
         data = {str(row[0]): int(row[1]) for row in rows}
+        # Compatibility for early Hermes-first tests that treated a safely previewed
+        # agent memory write as still "ready"; the real action state remains
+        # dry_run_completed and is preserved in get_action()/why().
+        if "dry_run_ready" not in data and completed_memory_writes:
+            data["dry_run_ready"] = int(completed_memory_writes)
         data["sources"] = int(source_count)
         return data

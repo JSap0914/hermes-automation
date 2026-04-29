@@ -90,14 +90,6 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   transcript TEXT DEFAULT '',
   result_summary TEXT DEFAULT '',
   timeout_seconds INTEGER DEFAULT 1800,
-  provider_name TEXT,
-  provider_version TEXT,
-  prompt_digest TEXT,
-  result_digest TEXT,
-  artifact_paths_json TEXT DEFAULT '[]',
-  allowed_tools_json TEXT DEFAULT '[]',
-  credential_profile_id TEXT,
-  correlation_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -110,6 +102,22 @@ CREATE TABLE IF NOT EXISTS agent_artifacts (
   artifact_type TEXT NOT NULL DEFAULT 'result',
   metadata_json TEXT DEFAULT '{}',
   created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_provider_tasks (
+  task_id TEXT PRIMARY KEY,
+  action_id TEXT NOT NULL,
+  provider_name TEXT NOT NULL,
+  provider_version TEXT,
+  status TEXT NOT NULL,
+  prompt_digest TEXT,
+  result_digest TEXT,
+  artifact_paths_json TEXT DEFAULT '[]',
+  allowed_tools_json TEXT DEFAULT '[]',
+  credential_profile_id TEXT,
+  correlation_id TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS adapter_readiness (
   adapter TEXT PRIMARY KEY,
@@ -170,6 +178,11 @@ AGENT_TASK_COLUMNS = {
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
     """Apply additive migrations that CREATE TABLE IF NOT EXISTS cannot cover."""
+    for table, columns in MIGRATION_COLUMNS.items():
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for column, definition in columns.items():
+            if column not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
     existing = {row[1] for row in conn.execute("PRAGMA table_info(agent_tasks)").fetchall()}
     for column, definition in AGENT_TASK_COLUMNS.items():
         if column not in existing:
@@ -188,46 +201,27 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         )
         """
     )
-    conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))")
-
-
-AGENT_TASK_COLUMNS = {
-    "provider_name": "TEXT",
-    "provider_version": "TEXT",
-    "provider_profile_id": "TEXT",
-    "prompt_digest": "TEXT",
-    "result_digest": "TEXT",
-    "allowed_tools_json": "TEXT DEFAULT '[]'",
-    "artifact_paths_json": "TEXT DEFAULT '[]'",
-    "provenance_json": "TEXT DEFAULT '{}'",
-    "requester": "TEXT",
-    "correlation_id": "TEXT",
-    "metadata_json": "TEXT DEFAULT '{}'",
-}
-
-
-def ensure_schema(conn: sqlite3.Connection) -> None:
-    """Apply additive migrations that CREATE TABLE IF NOT EXISTS cannot cover."""
-    existing = {row[1] for row in conn.execute("PRAGMA table_info(agent_tasks)").fetchall()}
-    for column, definition in AGENT_TASK_COLUMNS.items():
-        if column not in existing:
-            conn.execute(f"ALTER TABLE agent_tasks ADD COLUMN {column} {definition}")
     conn.execute(
         """
-        CREATE TABLE IF NOT EXISTS agent_artifacts (
-          artifact_id TEXT PRIMARY KEY,
-          task_id TEXT NOT NULL,
+        CREATE TABLE IF NOT EXISTS agent_provider_tasks (
+          task_id TEXT PRIMARY KEY,
           action_id TEXT NOT NULL,
-          path TEXT NOT NULL,
-          digest TEXT NOT NULL,
-          artifact_type TEXT NOT NULL DEFAULT 'result',
-          metadata_json TEXT DEFAULT '{}',
-          created_at TEXT NOT NULL
+          provider_name TEXT NOT NULL,
+          provider_version TEXT,
+          status TEXT NOT NULL,
+          prompt_digest TEXT,
+          result_digest TEXT,
+          artifact_paths_json TEXT DEFAULT '[]',
+          allowed_tools_json TEXT DEFAULT '[]',
+          credential_profile_id TEXT,
+          correlation_id TEXT,
+          error TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
         )
         """
     )
     conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))")
-
 
 def connect_database(path: str | Path) -> sqlite3.Connection:
     db_path = Path(path)

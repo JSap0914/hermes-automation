@@ -33,6 +33,14 @@ class MessageReceipt:
     dry_run: bool = True
     payload: dict | None = None
 
+    @property
+    def accepted(self) -> bool:
+        return self.ok and not self.rejected
+
+    @property
+    def adapter_called(self) -> bool:
+        return bool((self.payload or {}).get("network_write"))
+
 
 class MessagingProvider(Protocol):
     def ingest_event(self, event: MessageEvent) -> MessageReceipt: ...
@@ -195,3 +203,21 @@ class AgentMessengerAdapter(LedgerMessagingGateway):
             return super().send_private_reply(action_id=action_id, text=text)
         except LedgerError as exc:
             raise MessagingError(str(exc)) from exc
+
+
+# Compatibility surface from the initial Hermes-first lane.
+InboundMessage = MessageEvent
+
+
+class MessagingControlPlane:
+    def __init__(self, ledger: ActionLedger, *, allowed_users: set[str] | None = None, allowed_channels: set[str] | None = None) -> None:
+        cfg = AppConfig()
+        cfg.adapters["telegram"].allowed_users = sorted(allowed_users or set())
+        cfg.adapters["telegram"].allowed_channels = sorted(allowed_channels or set())
+        cfg.adapters["discord"].allowed_users = sorted(allowed_users or set())
+        cfg.adapters["discord"].allowed_channels = sorted(allowed_channels or set())
+        self.gateway = HermesMessagingGateway(ledger, cfg, adapter_name="telegram")
+
+    def handle_inbound(self, event: MessageEvent) -> MessageReceipt:
+        self.gateway.adapter_name = event.surface.lower()
+        return self.gateway.ingest_event(event)

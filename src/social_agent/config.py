@@ -96,35 +96,9 @@ class ProviderConfig:
 
 @dataclass(slots=True)
 class MemoryConfig:
-    provider: str = "markdown_wiki"
-    wiki_dir: str = "memory/wiki"
-
-
-@dataclass(slots=True)
-class ResearchConfig:
-    provider: str = "public_sources"
-    allow_authenticated_scraping: bool = False
-
-
-@dataclass(slots=True)
-class ExperimentalConfig:
-    insane_search_enabled: bool = False
-    private_session_enabled: bool = False
-    experimental_cookie_write: bool = False
-
-
-@dataclass(slots=True)
-class AgentDirectoryEntry:
-    name: str
-    channel_id: str
-    repo: str = "."
-    timeout_seconds: int = 1800
-
-
-@dataclass(slots=True)
-class MemoryConfig:
     provider: str = "wiki"
     provider_profile_id: str = "local-wiki"
+    wiki_dir: str = "memory/wiki"
     require_ledger_for_agent_writes: bool = True
 
 
@@ -136,6 +110,14 @@ class ResearchConfig:
     allow_cookie_browsing: bool = False
     insane_search_enabled: bool = False
     allow_bypass_modes: bool = False
+
+
+@dataclass(slots=True)
+class AgentDirectoryEntry:
+    name: str
+    channel_id: str
+    repo: str = "."
+    timeout_seconds: int = 1800
 
 
 @dataclass(slots=True)
@@ -160,13 +142,10 @@ class AppConfig:
     providers: dict[str, ProviderConfig]
     memory: MemoryConfig
     research: ResearchConfig
+    messaging: MessagingConfig
     experimental: ExperimentalConfig
     adapters: dict[str, AdapterConfig]
     agents: list[AgentDirectoryEntry]
-    memory: MemoryConfig
-    research: ResearchConfig
-    messaging: MessagingConfig
-    experimental: ExperimentalConfig
 
     def __init__(
         self,
@@ -183,10 +162,7 @@ class AppConfig:
         experimental: ExperimentalConfig | None = None,
         adapters: dict[str, AdapterConfig] | None = None,
         agents: list[AgentDirectoryEntry] | None = None,
-        memory: MemoryConfig | None = None,
-        research: ResearchConfig | None = None,
         messaging: MessagingConfig | None = None,
-        experimental: ExperimentalConfig | None = None,
     ) -> None:
         self.runtime = runtime or RuntimeConfig(dry_run_default=dry_run_default, paused=paused)
         if database_path is not None:
@@ -200,6 +176,7 @@ class AppConfig:
         }
         self.memory = memory or MemoryConfig(wiki_dir=self.runtime.wiki_dir)
         self.research = research or ResearchConfig()
+        self.messaging = messaging or MessagingConfig()
         self.experimental = experimental or ExperimentalConfig()
         self.adapters = adapters or {
             "x": AdapterConfig(),
@@ -209,10 +186,6 @@ class AppConfig:
             "telegram": AdapterConfig(enabled=True, owner_ids=["owner"]),
         }
         self.agents = agents or [AgentDirectoryEntry("codex-local", "dev-agent-test")]
-        self.memory = memory or MemoryConfig()
-        self.research = research or ResearchConfig()
-        self.messaging = messaging or MessagingConfig()
-        self.experimental = experimental or ExperimentalConfig()
 
     def adapter(self, name: str) -> AdapterConfig:
         return self.adapters.setdefault(name, AdapterConfig())
@@ -324,6 +297,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
     _apply_dataclass_section(cfg.memory, memory)
     research = data.get("research", {})
     _apply_dataclass_section(cfg.research, research)
+    messaging = data.get("messaging", {})
+    _apply_dataclass_section(cfg.messaging, messaging)
     experimental = data.get("experimental", {})
     _apply_dataclass_section(cfg.experimental, experimental)
     providers = data.get("providers", {})
@@ -341,17 +316,6 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
                     setattr(adapter, key, adata[key])
             if isinstance(adata.get("readiness"), dict):
                 adapter.readiness.update(adata["readiness"])
-    for section_name, section_obj, section_type in (
-        ("memory", cfg.memory, MemoryConfig),
-        ("research", cfg.research, ResearchConfig),
-        ("messaging", cfg.messaging, MessagingConfig),
-        ("experimental", cfg.experimental, ExperimentalConfig),
-    ):
-        section = data.get(section_name, {})
-        if isinstance(section, dict):
-            for key in section_type.__dataclass_fields__:
-                if key in section:
-                    setattr(section_obj, key, section[key])
     if cfg.research.allow_authenticated_scraping or cfg.research.allow_cookie_browsing or cfg.research.allow_bypass_modes:
         cfg.research.allow_authenticated_scraping = False
         cfg.research.allow_cookie_browsing = False

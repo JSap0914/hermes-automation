@@ -128,6 +128,10 @@ class FakeSocialHttpTransport:
         self.json_body = json_body or {}
         self.calls: list[dict[str, Any]] = []
 
+    @property
+    def write_count(self) -> int:
+        return len(self.calls)
+
     def post(self, *, platform: str, endpoint: str, payload: dict[str, Any], headers: dict[str, str]) -> FakeSocialHttpResponse:
         call = {"method": "POST", "platform": platform, "endpoint": endpoint, "payload": dict(payload), "headers": dict(headers)}
         self.calls.append(call)
@@ -211,6 +215,12 @@ class OfficialSocialAdapter:
             }
         )
         return payload
+
+    def render_preview(self, envelope: ActionEnvelope) -> AdapterResult:
+        payload = self.dry_run(envelope)
+        if self.ledger is not None:
+            self.ledger.record_adapter_result(envelope, self.name, payload)
+        return AdapterResult(True, True, self.name, None, payload)
 
     def execute(self, envelope: ActionEnvelope) -> dict[str, Any]:
         self._validate_envelope(envelope)
@@ -374,6 +384,11 @@ class MockSocialAdapter:
             payload["reply_to_post"] = envelope.target.post_id
             payload["target_post_id"] = envelope.target.post_id
         return payload
+
+# Backward-compatible aliases used by early Hermes-first tests.
+XOfficialAdapter = OfficialXAdapter
+ThreadsOfficialAdapter = OfficialThreadsAdapter
+InstagramOfficialAdapter = OfficialInstagramAdapter
 
 
 class MockXAdapter(OfficialXAdapter):
