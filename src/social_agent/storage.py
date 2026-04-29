@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS actions (
   state TEXT NOT NULL,
   mode TEXT NOT NULL,
   idempotency_key TEXT NOT NULL,
+  provider_name TEXT,
+  provider_version TEXT,
+  prompt_digest TEXT,
+  result_digest TEXT,
+  artifact_paths_json TEXT DEFAULT '[]',
+  allowed_tools_json TEXT DEFAULT '[]',
+  credential_profile_id TEXT,
+  correlation_id TEXT,
   envelope_json TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -71,6 +79,14 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   transcript TEXT DEFAULT '',
   result_summary TEXT DEFAULT '',
   timeout_seconds INTEGER DEFAULT 1800,
+  provider_name TEXT,
+  provider_version TEXT,
+  prompt_digest TEXT,
+  result_digest TEXT,
+  artifact_paths_json TEXT DEFAULT '[]',
+  allowed_tools_json TEXT DEFAULT '[]',
+  credential_profile_id TEXT,
+  correlation_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -91,6 +107,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS unique_completed_live_idempotency ON actions(i
 INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 """
 
+MIGRATION_COLUMNS = {
+    "actions": {
+        "provider_name": "TEXT",
+        "provider_version": "TEXT",
+        "prompt_digest": "TEXT",
+        "result_digest": "TEXT",
+        "artifact_paths_json": "TEXT DEFAULT '[]'",
+        "allowed_tools_json": "TEXT DEFAULT '[]'",
+        "credential_profile_id": "TEXT",
+        "correlation_id": "TEXT",
+    },
+    "agent_tasks": {
+        "provider_name": "TEXT",
+        "provider_version": "TEXT",
+        "prompt_digest": "TEXT",
+        "result_digest": "TEXT",
+        "artifact_paths_json": "TEXT DEFAULT '[]'",
+        "allowed_tools_json": "TEXT DEFAULT '[]'",
+        "credential_profile_id": "TEXT",
+        "correlation_id": "TEXT",
+    },
+}
+
 
 def connect_database(path: str | Path) -> sqlite3.Connection:
     db_path = Path(path)
@@ -107,6 +146,16 @@ def migrate_database(path: str | Path) -> None:
     con = connect_database(path)
     try:
         con.executescript(SCHEMA)
+        _ensure_columns(con)
         con.commit()
     finally:
         con.close()
+
+
+def _ensure_columns(con: sqlite3.Connection) -> None:
+    """Add Hermes-first metadata columns to databases created by earlier schemas."""
+    for table, columns in MIGRATION_COLUMNS.items():
+        existing = {row["name"] for row in con.execute(f"PRAGMA table_info({table})")}
+        for name, definition in columns.items():
+            if name not in existing:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")

@@ -38,8 +38,11 @@ class ActionLedger:
             conn.close()
 
     def migrate(self) -> None:
+        from .storage import _ensure_columns
+
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            _ensure_columns(conn)
 
     def add_source(self, source_id: str, provenance: dict[str, Any], raw_text: str) -> None:
         self.append_source(source_id=source_id, provenance=provenance, content=raw_text)
@@ -55,10 +58,36 @@ class ActionLedger:
     def create_action(self, envelope: ActionEnvelope, actor: str = "agent") -> str:
         envelope.validate()
         now = utc_now()
+        metadata = dict(envelope.metadata or {})
         with self.connect() as conn:
             conn.execute(
-                "INSERT INTO actions(action_id, action_type, platform, state, mode, idempotency_key, envelope_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (envelope.action_id, envelope.action_type.value, envelope.platform, envelope.state, envelope.mode, envelope.execution["idempotency_key"], envelope.to_json(), envelope.created_at, now),
+                """
+                INSERT INTO actions(
+                  action_id, action_type, platform, state, mode, idempotency_key,
+                  provider_name, provider_version, prompt_digest, result_digest,
+                  artifact_paths_json, allowed_tools_json, credential_profile_id, correlation_id,
+                  envelope_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    envelope.action_id,
+                    envelope.action_type.value,
+                    envelope.platform,
+                    envelope.state,
+                    envelope.mode,
+                    envelope.execution["idempotency_key"],
+                    metadata.get("provider_name") or metadata.get("provider"),
+                    metadata.get("provider_version"),
+                    metadata.get("prompt_digest"),
+                    metadata.get("result_digest"),
+                    json.dumps(metadata.get("artifact_paths", []), sort_keys=True, ensure_ascii=False),
+                    json.dumps(metadata.get("allowed_tools", []), sort_keys=True, ensure_ascii=False),
+                    metadata.get("credential_profile_id"),
+                    metadata.get("correlation_id"),
+                    envelope.to_json(),
+                    envelope.created_at,
+                    now,
+                ),
             )
             conn.execute(
                 "INSERT INTO action_events(action_id, from_state, to_state, event_type, actor, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -194,7 +223,18 @@ class ActionLedger:
 
     def why(self, action_id: str) -> dict[str, Any]:
         envelope = self.get_action(action_id)
-        return {"action_id": action_id, "source_ids": envelope.source_ids, "policy": envelope.policy.to_dict(), "approval": dict(envelope.approval), "adapter_result": envelope.audit.get("result"), "events": self.events(action_id)}
+        metadata = dict(envelope.metadata or {})
+        provider = {
+            "provider_name": metadata.get("provider_name") or metadata.get("provider"),
+            "provider_version": metadata.get("provider_version"),
+            "prompt_digest": metadata.get("prompt_digest"),
+            "result_digest": metadata.get("result_digest"),
+            "artifact_paths": metadata.get("artifact_paths", []),
+            "allowed_tools": metadata.get("allowed_tools", []),
+            "credential_profile_id": metadata.get("credential_profile_id"),
+            "correlation_id": metadata.get("correlation_id"),
+        }
+        return {"action_id": action_id, "source_ids": envelope.source_ids, "policy": envelope.policy.to_dict(), "approval": dict(envelope.approval), "provider": provider, "adapter_result": envelope.audit.get("result"), "events": self.events(action_id)}
 
     def status(self) -> dict[str, int]:
         with self.connect() as conn:
