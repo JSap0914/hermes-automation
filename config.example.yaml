@@ -6,6 +6,27 @@ runtime:
   wiki_dir: memory/wiki
   safe_mode: true
 
+
+brain:
+  enabled: true
+  artifact_dir: .local/social_agent/artifacts/brain
+  # Local Hermes CLI wrapper. Prompts are passed through stdin; only profile ids and artifact paths are stored.
+  hermes_command: ["hermes", "run"]
+
+providers:
+  codex_cli:
+    profile_id: codex-local
+    command: ["codex", "exec"]
+    timeout_seconds: 1800
+  claude_cli:
+    profile_id: claude-local
+    command: ["claude", "--print"]
+    timeout_seconds: 1800
+  hermes:
+    profile_id: hermes-local
+    command: ["hermes", "run"]
+    timeout_seconds: 1800
+
 policy:
   platform_policy_version: "2026-04-28"
   max_post_chars: 280

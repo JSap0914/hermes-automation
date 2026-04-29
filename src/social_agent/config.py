@@ -121,6 +121,20 @@ class AgentDirectoryEntry:
     timeout_seconds: int = 1800
 
 
+@dataclass(slots=True)
+class BrainConfig:
+    enabled: bool = True
+    artifact_dir: str = ".local/social_agent/artifacts/brain"
+    hermes_command: list[str] = field(default_factory=lambda: ["hermes", "run"])
+
+
+@dataclass(slots=True)
+class ProviderConfig:
+    profile_id: str | None = None
+    command: list[str] = field(default_factory=list)
+    timeout_seconds: int = 1800
+
+
 @dataclass(slots=True, init=False)
 class AppConfig:
     runtime: RuntimeConfig
@@ -132,6 +146,8 @@ class AppConfig:
     experimental: ExperimentalConfig
     adapters: dict[str, AdapterConfig]
     agents: list[AgentDirectoryEntry]
+    brain: BrainConfig
+    providers: dict[str, ProviderConfig]
 
     def __init__(
         self,
@@ -148,6 +164,8 @@ class AppConfig:
         experimental: ExperimentalConfig | None = None,
         adapters: dict[str, AdapterConfig] | None = None,
         agents: list[AgentDirectoryEntry] | None = None,
+        brain: BrainConfig | None = None,
+        providers: dict[str, ProviderConfig] | None = None,
     ) -> None:
         self.runtime = runtime or RuntimeConfig(dry_run_default=dry_run_default, paused=paused)
         if database_path is not None:
@@ -170,6 +188,12 @@ class AppConfig:
             "telegram": AdapterConfig(enabled=True, owner_ids=["owner"]),
         }
         self.agents = agents or [AgentDirectoryEntry("codex-local", "dev-agent-test")]
+        self.brain = brain or BrainConfig()
+        self.providers = providers or {
+            "codex_cli": ProviderConfig(profile_id="codex-local", command=["codex", "exec"]),
+            "claude_cli": ProviderConfig(profile_id="claude-local", command=["claude", "--print"]),
+            "hermes": ProviderConfig(profile_id="hermes-local", command=list(self.brain.hermes_command)),
+        }
 
     def adapter(self, name: str) -> AdapterConfig:
         return self.adapters.setdefault(name, AdapterConfig())
@@ -271,22 +295,29 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
         if key in runtime:
             setattr(cfg.runtime, key, runtime[key])
     policy = data.get("policy", {})
-    _apply_dataclass_section(cfg.policy, policy)
+    for key in PolicyConfig.__dataclass_fields__:
+        if key in policy:
+            setattr(cfg.policy, key, policy[key])
     brain = data.get("brain", {})
-    _apply_dataclass_section(cfg.brain, brain)
-    cfg.memory.wiki_dir = cfg.runtime.wiki_dir
-    memory = data.get("memory", {})
-    _apply_dataclass_section(cfg.memory, memory)
-    research = data.get("research", {})
-    _apply_dataclass_section(cfg.research, research)
-    experimental = data.get("experimental", {})
-    _apply_dataclass_section(cfg.experimental, experimental)
+    if isinstance(brain, dict):
+        if "enabled" in brain:
+            cfg.brain.enabled = bool(brain["enabled"])
+        if "artifact_dir" in brain:
+            cfg.brain.artifact_dir = str(brain["artifact_dir"])
+        if isinstance(brain.get("hermes_command"), list):
+            cfg.brain.hermes_command = [str(part) for part in brain["hermes_command"]]
     providers = data.get("providers", {})
-    for name, pdata in providers.items():
-        provider = cfg.provider(name)
-        provider.provider_name = name
-        if isinstance(pdata, dict):
-            _apply_dataclass_section(provider, pdata)
+    if isinstance(providers, dict):
+        for name, pdata in providers.items():
+            if not isinstance(pdata, dict):
+                continue
+            provider = cfg.providers.setdefault(str(name), ProviderConfig())
+            if "profile_id" in pdata:
+                provider.profile_id = str(pdata["profile_id"])
+            if isinstance(pdata.get("command"), list):
+                provider.command = [str(part) for part in pdata["command"]]
+            if "timeout_seconds" in pdata:
+                provider.timeout_seconds = int(pdata["timeout_seconds"])
     adapters = data.get("adapters", {})
     for name, adata in adapters.items():
         adapter = cfg.adapter(name)

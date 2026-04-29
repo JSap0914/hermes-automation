@@ -101,16 +101,24 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS agent_artifacts (
-  artifact_id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL,
+
+CREATE TABLE IF NOT EXISTS agent_provider_tasks (
+  task_id TEXT PRIMARY KEY,
   action_id TEXT NOT NULL,
-  path TEXT NOT NULL,
-  digest TEXT NOT NULL,
-  artifact_type TEXT NOT NULL DEFAULT 'result',
-  metadata_json TEXT DEFAULT '{}',
-  created_at TEXT NOT NULL
+  provider_name TEXT NOT NULL,
+  provider_version TEXT NOT NULL,
+  status TEXT NOT NULL,
+  prompt_digest TEXT NOT NULL,
+  result_digest TEXT,
+  artifact_paths_json TEXT NOT NULL DEFAULT '[]',
+  allowed_tools_json TEXT NOT NULL DEFAULT '[]',
+  credential_profile_id TEXT,
+  correlation_id TEXT NOT NULL,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_agent_provider_tasks_action ON agent_provider_tasks(action_id);
 CREATE TABLE IF NOT EXISTS adapter_readiness (
   adapter TEXT PRIMARY KEY,
   docs_reviewed INTEGER NOT NULL DEFAULT 0,

@@ -223,37 +223,33 @@ class ActionLedger:
 
     def why(self, action_id: str) -> dict[str, Any]:
         envelope = self.get_action(action_id)
-        agent_task = None
-        artifacts: list[dict[str, Any]] = []
+        provider_tasks: list[dict[str, Any]] = []
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM agent_tasks WHERE action_id = ? ORDER BY created_at LIMIT 1", (action_id,)).fetchone()
-            if row:
-                agent_task = dict(row)
-                for key in ("allowed_tools_json", "artifact_paths_json", "provenance_json", "metadata_json"):
-                    value = agent_task.get(key)
-                    if isinstance(value, str):
-                        try:
-                            agent_task[key.removesuffix("_json")] = json.loads(value)
-                        except json.JSONDecodeError:
-                            agent_task[key.removesuffix("_json")] = value
-                artifacts = [dict(artifact) for artifact in conn.execute("SELECT artifact_id, task_id, action_id, path, digest, artifact_type, metadata_json, created_at FROM agent_artifacts WHERE action_id = ? ORDER BY created_at", (action_id,)).fetchall()]
-                for artifact in artifacts:
-                    value = artifact.get("metadata_json")
-                    if isinstance(value, str):
-                        try:
-                            artifact["metadata"] = json.loads(value)
-                        except json.JSONDecodeError:
-                            artifact["metadata"] = value
-        return {
-            "action_id": action_id,
-            "source_ids": envelope.source_ids,
-            "policy": envelope.policy.to_dict(),
-            "approval": dict(envelope.approval),
-            "adapter_result": envelope.audit.get("result"),
-            "agent_task": agent_task,
-            "artifacts": artifacts,
-            "events": self.events(action_id),
-        }
+            rows = conn.execute(
+                """
+                SELECT task_id, provider_name, provider_version, status, prompt_digest, result_digest,
+                       artifact_paths_json, allowed_tools_json, credential_profile_id, correlation_id, error
+                FROM agent_provider_tasks WHERE action_id=? ORDER BY created_at
+                """,
+                (action_id,),
+            ).fetchall()
+        for row in rows:
+            provider_tasks.append(
+                {
+                    "task_id": row["task_id"],
+                    "provider_name": row["provider_name"],
+                    "provider_version": row["provider_version"],
+                    "status": row["status"],
+                    "prompt_digest": row["prompt_digest"],
+                    "result_digest": row["result_digest"],
+                    "artifact_paths": json.loads(row["artifact_paths_json"] or "[]"),
+                    "allowed_tools": json.loads(row["allowed_tools_json"] or "[]"),
+                    "credential_profile_id": row["credential_profile_id"],
+                    "correlation_id": row["correlation_id"],
+                    "error": row["error"],
+                }
+            )
+        return {"action_id": action_id, "source_ids": envelope.source_ids, "policy": envelope.policy.to_dict(), "approval": dict(envelope.approval), "adapter_result": envelope.audit.get("result"), "provider_tasks": provider_tasks, "events": self.events(action_id)}
 
     def status(self) -> dict[str, int]:
         with self.connect() as conn:
