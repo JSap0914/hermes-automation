@@ -203,6 +203,11 @@ class OfficialSocialAdapter:
 
     def dry_run(self, envelope: ActionEnvelope) -> dict[str, Any]:
         self._validate_envelope(envelope)
+        if self.ledger is not None:
+            try:
+                self.ledger.state(envelope.action_id)
+            except LedgerError as exc:
+                raise AdapterError("external side effects require an action ledger record") from exc
         payload = self._base_payload(envelope)
         payload.update(
             {
