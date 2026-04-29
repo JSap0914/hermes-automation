@@ -10,6 +10,8 @@ from typing import Any
 class AdapterConfig:
     enabled: bool = False
     live_enabled: bool = False
+    credential_profile_id: str | None = None
+    artifact_dir: str | None = None
     readiness: dict[str, bool] = field(default_factory=lambda: {
         "docs_reviewed": False,
         "scopes_documented": False,
@@ -250,7 +252,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
     for name, adata in adapters.items():
         adapter = cfg.adapter(name)
         if isinstance(adata, dict):
-            for key in ("enabled", "live_enabled", "allowed_channels", "allowed_users", "owner_ids"):
+            for key in ("enabled", "live_enabled", "credential_profile_id", "artifact_dir", "allowed_channels", "allowed_users", "owner_ids"):
                 if key in adata:
                     setattr(adapter, key, adata[key])
             if isinstance(adata.get("readiness"), dict):
