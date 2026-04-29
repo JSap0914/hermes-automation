@@ -211,7 +211,7 @@ class OfficialSocialAdapter:
                 "preview": True,
                 "http_method": "POST",
                 "endpoint": self.endpoint,
-                "request_payload": self._request_payload(envelope),
+            "request_payload": self._request_payload(envelope, resolve_remote=False),
             }
         )
         return payload
@@ -243,7 +243,7 @@ class OfficialSocialAdapter:
         response = self.transport.post(
             platform=self.name,
             endpoint=self.endpoint,
-            payload=self._request_payload(envelope),
+            payload=self._request_payload(envelope, resolve_remote=True),
             headers={
                 "Idempotency-Key": envelope.execution["idempotency_key"],
                 "X-Credential-Profile": self.config.credential_profile_id or "",
@@ -303,9 +303,12 @@ class OfficialSocialAdapter:
         if envelope.action_type == ActionType.REPLY_TO_POST:
             payload["reply_to_post"] = envelope.target.post_id
             payload["target_post_id"] = envelope.target.post_id
+        thread_meta = self._thread_metadata(envelope)
+        if thread_meta:
+            payload.update(thread_meta)
         return payload
 
-    def _request_payload(self, envelope: ActionEnvelope) -> dict[str, Any]:
+    def _request_payload(self, envelope: ActionEnvelope, *, resolve_remote: bool) -> dict[str, Any]:
         data: dict[str, Any] = {
             "text": envelope.content.text,
             "account_id": envelope.target.account_or_channel_id,
@@ -313,8 +316,36 @@ class OfficialSocialAdapter:
             "content_hash": envelope.content.content_hash,
         }
         if envelope.action_type == ActionType.REPLY_TO_POST:
-            data["reply_to_post_id"] = envelope.target.post_id
+            data["reply_to_post_id"] = self._resolve_reply_target(envelope, resolve_remote=resolve_remote)
         return data
+
+    def _resolve_reply_target(self, envelope: ActionEnvelope, *, resolve_remote: bool) -> str | None:
+        predecessor = envelope.metadata.get("predecessor_action_id")
+        if not predecessor:
+            return envelope.target.post_id
+        if not resolve_remote:
+            return f"ledger:{predecessor}"
+        if self.ledger is None:
+            raise AdapterError("thread predecessor resolution requires an action ledger")
+        result = self.ledger.adapter_result(str(predecessor))
+        remote_id = (result or {}).get("remote_id")
+        if not remote_id:
+            raise AdapterError("thread predecessor has no recorded remote_id")
+        return str(remote_id)
+
+    def _thread_metadata(self, envelope: ActionEnvelope) -> dict[str, Any]:
+        keys = (
+            "thread_group_id",
+            "thread_kind",
+            "thread_index",
+            "thread_total",
+            "sequence_index",
+            "sequence_total",
+            "predecessor_action_id",
+            "dependency_policy",
+            "publish_strategy",
+        )
+        return {key: envelope.metadata[key] for key in keys if key in envelope.metadata}
 
 
 class OfficialXAdapter(OfficialSocialAdapter):
@@ -482,6 +513,34 @@ class Executor:
         self.ledger.record_adapter_result(env, adapter, result)
         self.ledger.transition(action_id, "completed", actor="executor", payload={"result": result})
         return AdapterResult(True, False, adapter, result.get("remote_id"), result)
+
+    def execute_group(self, group_id: str) -> list[AdapterResult]:
+        group = self.ledger.get_action_group(group_id)
+        results: list[AdapterResult] = []
+        for item in group["items"]:
+            try:
+                results.append(self.execute(item["action_id"]))
+            except AdapterError as exc:
+                self._block_dependents(group, item["sequence_index"], str(exc))
+                raise
+        return results
+
+    def approve_group_for_live(self, group_id: str, *, approver: str) -> int:
+        try:
+            return self.ledger.promote_group_to_live(group_id, approver=approver)
+        except LedgerError as exc:
+            raise AdapterError(str(exc).replace("group live approval requires all dry-run previews to be completed", "group live approval requires all dry-run previews")) from exc
+
+    def _block_dependents(self, group: dict[str, Any], failed_sequence_index: int, reason: str) -> None:
+        for item in group["items"]:
+            if int(item["sequence_index"]) <= failed_sequence_index:
+                continue
+            try:
+                state = self.ledger.state(item["action_id"])
+                if state not in {"completed", "blocked", "failed", "cancelled", "expired", "policy_rejected"}:
+                    self.ledger.transition(item["action_id"], "blocked", actor="executor", payload={"blocked_by_sequence_index": failed_sequence_index, "reason": reason}, event_type="dependency_blocked")
+            except Exception:
+                continue
 
     def _adapter_for(self, envelope: ActionEnvelope) -> Any:
         if envelope.platform == "x":

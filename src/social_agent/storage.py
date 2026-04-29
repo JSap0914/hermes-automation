@@ -52,6 +52,29 @@ CREATE TABLE IF NOT EXISTS adapter_results (
   result_json TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS action_groups (
+  group_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  metadata_json TEXT DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS action_group_items (
+  group_id TEXT NOT NULL,
+  action_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  sequence_index INTEGER NOT NULL,
+  sequence_total INTEGER NOT NULL,
+  predecessor_action_id TEXT,
+  dependency_policy TEXT NOT NULL DEFAULT 'block_if_predecessor_missing',
+  metadata_json TEXT DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, action_id),
+  UNIQUE (group_id, sequence_index)
+);
 CREATE TABLE IF NOT EXISTS inspirations (
   inspiration_id TEXT PRIMARY KEY,
   source_id TEXT NOT NULL,
@@ -218,6 +241,37 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
           error TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS action_groups (
+          group_id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          metadata_json TEXT DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS action_group_items (
+          group_id TEXT NOT NULL,
+          action_id TEXT NOT NULL,
+          platform TEXT NOT NULL,
+          sequence_index INTEGER NOT NULL,
+          sequence_total INTEGER NOT NULL,
+          predecessor_action_id TEXT,
+          dependency_policy TEXT NOT NULL DEFAULT 'block_if_predecessor_missing',
+          metadata_json TEXT DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (group_id, action_id),
+          UNIQUE (group_id, sequence_index)
         )
         """
     )

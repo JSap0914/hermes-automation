@@ -27,3 +27,16 @@ X, Threads, and Instagram official adapters require every readiness flag plus `l
 ## Inspecting actions
 
 Use the ledger `why(action_id)` method to view provider name/version, prompt/result digests, artifact paths, allowed tools, credential profile ID, and correlation ID.
+## Threaded and campaign posting model
+
+Multi-post social output is represented as an `action_group`, never as one opaque adapter call. Use `SocialThreadPlanner` to create X/Threads chains or multi-platform campaigns:
+
+- the first item is a `publish_post` action;
+- later items are `reply_to_post` actions whose `predecessor_action_id` points at the previous ledger action;
+- dry-run previews can be rendered for the whole group with `Executor.execute_group(group_id)` and record `network_write: false` for every child action;
+- group live approval is rejected until every child has a completed dry-run preview;
+- live child replies resolve their predecessor's recorded adapter `remote_id` at execution time, so a second/third post cannot publish as an orphan if the previous post failed or never returned a remote id;
+- failure policy is `block_dependents_keep_completed_posts`: already completed external posts are not rolled back, and dependent unpublished children are blocked in the ledger.
+
+This means X/Threads thread bursts and multi-platform campaign drops are prepared together, audited together, and approval-gated together, while actual live execution remains ledger-serial for dependent replies because social platforms do not provide cross-post atomic transactions.
+

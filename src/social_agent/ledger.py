@@ -200,6 +200,131 @@ class ActionLedger:
                 raise LedgerError("adapter result requires ledger action")
             conn.execute("INSERT OR REPLACE INTO adapter_results(action_id, adapter, remote_id, result_json, created_at) VALUES (?, ?, ?, ?, ?)", (envelope.action_id, adapter_name, result.get("remote_id"), json.dumps(result, sort_keys=True, ensure_ascii=False), utc_now()))
 
+    def adapter_result(self, action_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT adapter, remote_id, result_json, created_at FROM adapter_results WHERE action_id = ?", (action_id,)).fetchone()
+        if not row:
+            return None
+        result = json.loads(row["result_json"])
+        result.setdefault("adapter", row["adapter"])
+        result.setdefault("remote_id", row["remote_id"])
+        result.setdefault("created_at", row["created_at"])
+        return result
+
+    def create_action_group(self, *, group_id: str, kind: str, mode: str, created_by: str, metadata: dict[str, Any] | None = None) -> str:
+        now = utc_now()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO action_groups(group_id, kind, mode, status, created_by, metadata_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (group_id, kind, mode, "open", created_by, json.dumps(metadata or {}, sort_keys=True, ensure_ascii=False), now, now),
+            )
+        return group_id
+
+    def add_action_to_group(
+        self,
+        *,
+        group_id: str,
+        action_id: str,
+        platform: str,
+        sequence_index: int,
+        sequence_total: int,
+        predecessor_action_id: str | None = None,
+        dependency_policy: str = "block_if_predecessor_missing",
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        with self.connect() as conn:
+            if not conn.execute("SELECT 1 FROM action_groups WHERE group_id = ?", (group_id,)).fetchone():
+                raise LedgerError(f"unknown action group: {group_id}")
+            if not conn.execute("SELECT 1 FROM actions WHERE action_id = ?", (action_id,)).fetchone():
+                raise LedgerError(f"unknown action_id: {action_id}")
+            conn.execute(
+                """
+                INSERT INTO action_group_items(
+                  group_id, action_id, platform, sequence_index, sequence_total,
+                  predecessor_action_id, dependency_policy, metadata_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    group_id,
+                    action_id,
+                    platform,
+                    int(sequence_index),
+                    int(sequence_total),
+                    predecessor_action_id,
+                    dependency_policy,
+                    json.dumps(metadata or {}, sort_keys=True, ensure_ascii=False),
+                    utc_now(),
+                ),
+            )
+
+    def get_action_group(self, group_id: str) -> dict[str, Any]:
+        with self.connect() as conn:
+            group = conn.execute("SELECT * FROM action_groups WHERE group_id = ?", (group_id,)).fetchone()
+            if not group:
+                raise LedgerError(f"unknown action group: {group_id}")
+            rows = conn.execute(
+                """
+                SELECT gi.*, a.action_type, a.state, a.mode, a.envelope_json
+                FROM action_group_items gi
+                JOIN actions a ON a.action_id = gi.action_id
+                WHERE gi.group_id = ?
+                ORDER BY gi.sequence_index
+                """,
+                (group_id,),
+            ).fetchall()
+        group_data = dict(group)
+        group_data["metadata"] = json.loads(group_data.pop("metadata_json") or "{}")
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+            item["envelope"] = json.loads(item.pop("envelope_json"))
+            items.append(item)
+        group_data["items"] = items
+        return group_data
+
+    def group_status(self, group_id: str) -> dict[str, Any]:
+        group = self.get_action_group(group_id)
+        states: dict[str, int] = {}
+        for item in group["items"]:
+            states[item["state"]] = states.get(item["state"], 0) + 1
+        return {"group_id": group_id, "kind": group["kind"], "mode": group["mode"], "count": len(group["items"]), "states": states}
+
+    def set_action_mode(self, action_id: str, mode: str, *, actor: str = "ledger") -> ActionEnvelope:
+        if mode not in {"dry_run", "live"}:
+            raise LedgerError("action mode must be dry_run or live")
+        env = self.get_action(action_id)
+        data = env.to_dict()
+        data["execution"]["mode"] = mode
+        updated = ActionEnvelope.from_dict(data)
+        now = utc_now()
+        with self.connect() as conn:
+            conn.execute("UPDATE actions SET mode = ?, envelope_json = ?, updated_at = ? WHERE action_id = ?", (mode, updated.to_json(), now, action_id))
+            conn.execute(
+                "INSERT INTO action_events(action_id, from_state, to_state, event_type, actor, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (action_id, env.state, updated.state, "mode_changed", actor, json.dumps({"mode": mode}, sort_keys=True), now),
+            )
+        return updated
+
+    def promote_group_to_live(self, group_id: str, *, approver: str) -> int:
+        group = self.get_action_group(group_id)
+        if not group["items"]:
+            raise LedgerError("cannot approve empty action group")
+        not_previewed = [item["action_id"] for item in group["items"] if item["state"] != ApprovalState.DRY_RUN_COMPLETED.value]
+        if not_previewed:
+            raise LedgerError("group live approval requires all dry-run previews to be completed")
+        count = 0
+        for item in group["items"]:
+            self.set_action_mode(item["action_id"], "live", actor=approver)
+            self.transition(item["action_id"], ApprovalState.APPROVED_FOR_LIVE, approver=approver, event_type="group_live_approved", payload={"group_id": group_id})
+            count += 1
+        with self.connect() as conn:
+            conn.execute("UPDATE action_groups SET mode='live', status='approved_for_live', updated_at=? WHERE group_id=?", (utc_now(), group_id))
+        return count
+
     def list_actions(self, states: list[ApprovalState | str] | None = None, limit: int | None = None) -> list[ActionEnvelope] | list[dict[str, Any]]:
         params: list[Any] = []
         sql = "SELECT action_id, action_type, platform, state, mode, idempotency_key, updated_at, envelope_json FROM actions"
