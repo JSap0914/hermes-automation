@@ -9,7 +9,7 @@ from typing import Any, Protocol, Sequence
 
 from .ledger import ActionLedger, LedgerError
 from .memory import redact_secrets
-from .models import ActionType, ApprovalState, Platform, Sink, SourceProvenance, SourceType, TrustLevel, make_action, new_id, sha256_text, utc_now
+from .models import ActionType, ApprovalState, Platform, Sink, SourceProvenance, SourceType, Target, TrustLevel, make_action, new_id, sha256_text, utc_now
 from .policy import PolicyGate
 
 
@@ -172,19 +172,17 @@ class LocalCliProvider:
             "redaction_applied": redacted,
         }
         action_type = ActionType.AGENT_TOOL_CALL if tools else ActionType.AGENT_DRAFT
-        target_extra = {"agent_name": self.provider_name}
+        target = Target(Platform.LOCAL, self.profile_id or self.provider_name, agent_name=self.provider_name)
         action = make_action(
             action_type=action_type,
-            platform=Platform.LOCAL,
+            target=target,
             text=safe_prompt,
             source_ids=[new_id("prompt")],
             provenance=source_provenance,
-            policy=self.policy.decide(action_type=action_type, target={"platform": "local", "account_or_channel_id": self.profile_id or self.provider_name}, text=safe_prompt, provenance=source_provenance),
-            account_or_channel_id=self.profile_id or self.provider_name,
+            policy=self.policy.decide(action_type=action_type, target=target, text=safe_prompt, provenance=source_provenance),
             created_by=requester,
             mode="dry_run",
             metadata=metadata,
-            target_extra=target_extra,
         )
         action_id = self.ledger.create_action(action, actor=requester)
         self._insert_task(
