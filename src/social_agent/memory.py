@@ -9,7 +9,7 @@ from typing import Protocol
 from .ledger import ActionLedger, LedgerError
 from .models import ActionType, ApprovalState, Platform, Sink, SourceProvenance, SourceType, TrustLevel, make_action, new_id, utc_now
 
-SECRET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|[A-Z_]*(?:TOKEN|SECRET|PASSWORD)\s*[:=]\s*[^\s]+|BEGIN PRIVATE KEY)", re.I)
+SECRET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|[A-Z_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD)\s*[:=]\s*[^\s]+|BEGIN PRIVATE KEY)", re.I)
 PII_RE = re.compile(r"([\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\b\+?\d[\d -]{8,}\d\b)")
 
 
