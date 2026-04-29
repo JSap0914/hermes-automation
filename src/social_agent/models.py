@@ -412,10 +412,20 @@ class ActionEnvelope:
         valid_pairs = {
             Platform.X: {ActionType.DRAFT_POST, ActionType.PUBLISH_POST, ActionType.REPLY_TO_POST},
             Platform.THREADS: {ActionType.DRAFT_POST, ActionType.PUBLISH_POST, ActionType.REPLY_TO_POST},
-            Platform.INSTAGRAM: {ActionType.DRAFT_POST, ActionType.PUBLISH_POST},
-            Platform.DISCORD: {ActionType.SEND_DISCORD_MESSAGE, ActionType.DELEGATE_AGENT_TASK, ActionType.CANCEL_TASK, ActionType.KILL_SWITCH},
-            Platform.TELEGRAM: {ActionType.SEND_TELEGRAM_MESSAGE, ActionType.CANCEL_TASK, ActionType.KILL_SWITCH},
-            Platform.LOCAL: {ActionType.DRAFT_POST, ActionType.CANCEL_TASK, ActionType.KILL_SWITCH, ActionType.MEMORY_WRITE},
+            Platform.DISCORD: {ActionType.SEND_DISCORD_MESSAGE, ActionType.DELEGATE_AGENT_TASK, ActionType.CONTROL_COMMAND, ActionType.CANCEL_TASK, ActionType.KILL_SWITCH},
+            Platform.TELEGRAM: {ActionType.SEND_TELEGRAM_MESSAGE, ActionType.CONTROL_COMMAND, ActionType.CANCEL_TASK, ActionType.KILL_SWITCH},
+            Platform.LOCAL: {
+                ActionType.DRAFT_POST,
+                ActionType.AGENT_RESEARCH,
+                ActionType.AGENT_DRAFT,
+                ActionType.AGENT_TOOL_CALL,
+                ActionType.AGENT_SOCIAL_INTENT,
+                ActionType.AGENT_MEMORY_WRITE,
+                ActionType.CONTROL_COMMAND,
+                ActionType.CANCEL_TASK,
+                ActionType.KILL_SWITCH,
+                ActionType.MEMORY_WRITE,
+            },
         }
         if self.action_type not in valid_pairs[self.target.platform]:
             raise ValidationError(f"{self.action_type.value} is invalid for platform {self.platform}")
@@ -482,14 +492,12 @@ def sink_for_action(action_type: ActionType | str, target: Target | dict[str, An
     action = ActionType(action_type)
     if action in {ActionType.PUBLISH_POST, ActionType.REPLY_TO_POST}:
         return Sink.PUBLIC_POST
-    if action == ActionType.AGENT_SOCIAL_INTENT:
-        return Sink.PUBLIC_POST
-    if action in {ActionType.SEND_DISCORD_MESSAGE, ActionType.SEND_TELEGRAM_MESSAGE, ActionType.DELEGATE_AGENT_TASK}:
-        return Sink.PRIVATE_REPLY
-    if action == ActionType.CONTROL_COMMAND:
+    if action in {ActionType.SEND_DISCORD_MESSAGE, ActionType.SEND_TELEGRAM_MESSAGE, ActionType.DELEGATE_AGENT_TASK, ActionType.CONTROL_COMMAND}:
         return Sink.PRIVATE_REPLY
     if action in {ActionType.MEMORY_WRITE, ActionType.AGENT_MEMORY_WRITE}:
         return Sink.MEMORY
+    if action == ActionType.AGENT_SOCIAL_INTENT:
+        return Sink.PUBLIC_POST
     return Sink.DRAFT
 
 

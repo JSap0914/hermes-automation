@@ -75,6 +75,17 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   target_channel TEXT,
   repo TEXT,
   status TEXT NOT NULL,
+  provider_name TEXT,
+  provider_version TEXT,
+  provider_profile_id TEXT,
+  prompt_digest TEXT,
+  result_digest TEXT,
+  allowed_tools_json TEXT DEFAULT '[]',
+  artifact_paths_json TEXT DEFAULT '[]',
+  provenance_json TEXT DEFAULT '{}',
+  requester TEXT,
+  correlation_id TEXT,
+  metadata_json TEXT DEFAULT '{}',
   transcript_json TEXT DEFAULT '[]',
   transcript TEXT DEFAULT '',
   result_summary TEXT DEFAULT '',
@@ -89,6 +100,16 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   correlation_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_artifacts (
+  artifact_id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  action_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  artifact_type TEXT NOT NULL DEFAULT 'result',
+  metadata_json TEXT DEFAULT '{}',
+  created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS adapter_readiness (
   adapter TEXT PRIMARY KEY,
@@ -105,6 +126,7 @@ CREATE TABLE IF NOT EXISTS adapter_readiness (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS unique_completed_live_idempotency ON actions(idempotency_key) WHERE mode = 'live' AND state = 'completed';
 INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 """
 
 MIGRATION_COLUMNS = {
@@ -131,6 +153,44 @@ MIGRATION_COLUMNS = {
 }
 
 
+AGENT_TASK_COLUMNS = {
+    "provider_name": "TEXT",
+    "provider_version": "TEXT",
+    "provider_profile_id": "TEXT",
+    "prompt_digest": "TEXT",
+    "result_digest": "TEXT",
+    "allowed_tools_json": "TEXT DEFAULT '[]'",
+    "artifact_paths_json": "TEXT DEFAULT '[]'",
+    "provenance_json": "TEXT DEFAULT '{}'",
+    "requester": "TEXT",
+    "correlation_id": "TEXT",
+    "metadata_json": "TEXT DEFAULT '{}'",
+}
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """Apply additive migrations that CREATE TABLE IF NOT EXISTS cannot cover."""
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(agent_tasks)").fetchall()}
+    for column, definition in AGENT_TASK_COLUMNS.items():
+        if column not in existing:
+            conn.execute(f"ALTER TABLE agent_tasks ADD COLUMN {column} {definition}")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_artifacts (
+          artifact_id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL,
+          action_id TEXT NOT NULL,
+          path TEXT NOT NULL,
+          digest TEXT NOT NULL,
+          artifact_type TEXT NOT NULL DEFAULT 'result',
+          metadata_json TEXT DEFAULT '{}',
+          created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))")
+
+
 def connect_database(path: str | Path) -> sqlite3.Connection:
     db_path = Path(path)
     if str(db_path) != ":memory:":
@@ -146,7 +206,7 @@ def migrate_database(path: str | Path) -> None:
     con = connect_database(path)
     try:
         con.executescript(SCHEMA)
-        _ensure_columns(con)
+        ensure_schema(con)
         con.commit()
     finally:
         con.close()

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .models import ActionEnvelope, ApprovalState, LIVE_ELIGIBLE_STATES, TERMINAL_STATES, lease_expiry, utc_now
-from .storage import SCHEMA
+from .storage import SCHEMA, ensure_schema
 
 
 class LedgerError(PermissionError):
@@ -42,7 +42,7 @@ class ActionLedger:
 
         with self.connect() as conn:
             conn.executescript(SCHEMA)
-            _ensure_columns(conn)
+            ensure_schema(conn)
 
     def add_source(self, source_id: str, provenance: dict[str, Any], raw_text: str) -> None:
         self.append_source(source_id=source_id, provenance=provenance, content=raw_text)
@@ -223,18 +223,37 @@ class ActionLedger:
 
     def why(self, action_id: str) -> dict[str, Any]:
         envelope = self.get_action(action_id)
-        metadata = dict(envelope.metadata or {})
-        provider = {
-            "provider_name": metadata.get("provider_name") or metadata.get("provider"),
-            "provider_version": metadata.get("provider_version"),
-            "prompt_digest": metadata.get("prompt_digest"),
-            "result_digest": metadata.get("result_digest"),
-            "artifact_paths": metadata.get("artifact_paths", []),
-            "allowed_tools": metadata.get("allowed_tools", []),
-            "credential_profile_id": metadata.get("credential_profile_id"),
-            "correlation_id": metadata.get("correlation_id"),
+        agent_task = None
+        artifacts: list[dict[str, Any]] = []
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM agent_tasks WHERE action_id = ? ORDER BY created_at LIMIT 1", (action_id,)).fetchone()
+            if row:
+                agent_task = dict(row)
+                for key in ("allowed_tools_json", "artifact_paths_json", "provenance_json", "metadata_json"):
+                    value = agent_task.get(key)
+                    if isinstance(value, str):
+                        try:
+                            agent_task[key.removesuffix("_json")] = json.loads(value)
+                        except json.JSONDecodeError:
+                            agent_task[key.removesuffix("_json")] = value
+                artifacts = [dict(artifact) for artifact in conn.execute("SELECT artifact_id, task_id, action_id, path, digest, artifact_type, metadata_json, created_at FROM agent_artifacts WHERE action_id = ? ORDER BY created_at", (action_id,)).fetchall()]
+                for artifact in artifacts:
+                    value = artifact.get("metadata_json")
+                    if isinstance(value, str):
+                        try:
+                            artifact["metadata"] = json.loads(value)
+                        except json.JSONDecodeError:
+                            artifact["metadata"] = value
+        return {
+            "action_id": action_id,
+            "source_ids": envelope.source_ids,
+            "policy": envelope.policy.to_dict(),
+            "approval": dict(envelope.approval),
+            "adapter_result": envelope.audit.get("result"),
+            "agent_task": agent_task,
+            "artifacts": artifacts,
+            "events": self.events(action_id),
         }
-        return {"action_id": action_id, "source_ids": envelope.source_ids, "policy": envelope.policy.to_dict(), "approval": dict(envelope.approval), "provider": provider, "adapter_result": envelope.audit.get("result"), "events": self.events(action_id)}
 
     def status(self) -> dict[str, int]:
         with self.connect() as conn:
