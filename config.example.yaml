@@ -13,33 +13,37 @@ policy:
   allow_autonomous_live: false
 
 brain:
-  provider: hermes
-  hermes_command: hermes
-  artifacts_dir: .local/artifacts
-  codex_profile_id: codex-local
-  claude_profile_id: claude-local
+  provider: fake_hermes
+  provider_profile_id: local-fake-profile
+  artifact_dir: .local/artifacts
+  default_allowed_tools: ["ledger_gateway.create_action", "ledger_gateway.record_artifact"]
 
 providers:
-  codex:
+  fake_hermes:
+    enabled: true
+    version: test
+    profile_id: local-fake-profile
+  codex_cli:
+    enabled: false
+    version: local-cli
     profile_id: codex-local
-    use_local_login: true
-  claude:
+  claude_cli:
+    enabled: false
+    version: local-cli
     profile_id: claude-local
-    use_local_login: true
 
 memory:
-  provider: wiki
+  provider: markdown_wiki
   wiki_dir: memory/wiki
 
 research:
-  provider: safe_public
-  allow_network: false
-  insane_search_enabled: false
+  provider: public_sources
+  allow_authenticated_scraping: false
 
 experimental:
+  insane_search_enabled: false
   private_session_enabled: false
   experimental_cookie_write: false
-  anti_bot_bypass_enabled: false
 
 adapters:
   x:

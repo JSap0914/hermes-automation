@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+
+SECRET_LIKE_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|(?:TOKEN|SECRET|PASSWORD|API[_-]?KEY)\s*[:=]\s*[^\s]+)", re.I)
 
 
 @dataclass(slots=True)
@@ -68,31 +72,45 @@ class PolicyConfig:
 
 @dataclass(slots=True)
 class BrainConfig:
-    provider: str = "hermes"
-    hermes_command: str = "hermes"
-    artifacts_dir: str = ".local/artifacts"
-    codex_profile_id: str = "codex-local"
-    claude_profile_id: str = "claude-local"
+    provider: str = "fake_hermes"
+    provider_profile_id: str = "local-fake-profile"
+    artifact_dir: str = ".local/artifacts"
+    default_allowed_tools: list[str] = field(default_factory=lambda: ["ledger_gateway.create_action", "ledger_gateway.record_artifact"])
+
+    def __post_init__(self) -> None:
+        reject_secret_value("brain.provider_profile_id", self.provider_profile_id)
+
+
+@dataclass(slots=True)
+class ProviderConfig:
+    enabled: bool = False
+    provider_name: str = ""
+    version: str = "unknown"
+    profile_id: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.profile_id:
+            reject_secret_value(f"providers.{self.provider_name or 'provider'}.profile_id", self.profile_id)
 
 
 @dataclass(slots=True)
 class MemoryConfig:
-    provider: str = "wiki"
+    provider: str = "markdown_wiki"
     wiki_dir: str = "memory/wiki"
 
 
 @dataclass(slots=True)
 class ResearchConfig:
-    provider: str = "safe_public"
-    allow_network: bool = False
-    insane_search_enabled: bool = False
+    provider: str = "public_sources"
+    allow_authenticated_scraping: bool = False
 
 
 @dataclass(slots=True)
 class ExperimentalConfig:
+    insane_search_enabled: bool = False
     private_session_enabled: bool = False
     experimental_cookie_write: bool = False
-    anti_bot_bypass_enabled: bool = False
 
 
 @dataclass(slots=True)
@@ -108,6 +126,7 @@ class AppConfig:
     runtime: RuntimeConfig
     policy: PolicyConfig
     brain: BrainConfig
+    providers: dict[str, ProviderConfig]
     memory: MemoryConfig
     research: ResearchConfig
     experimental: ExperimentalConfig
@@ -123,6 +142,7 @@ class AppConfig:
         runtime: RuntimeConfig | None = None,
         policy: PolicyConfig | None = None,
         brain: BrainConfig | None = None,
+        providers: dict[str, ProviderConfig] | None = None,
         memory: MemoryConfig | None = None,
         research: ResearchConfig | None = None,
         experimental: ExperimentalConfig | None = None,
@@ -134,7 +154,12 @@ class AppConfig:
             self.runtime.database_path = str(database_path)
         self.policy = policy or PolicyConfig()
         self.brain = brain or BrainConfig()
-        self.memory = memory or MemoryConfig()
+        self.providers = providers or {
+            "fake_hermes": ProviderConfig(enabled=True, provider_name="fake_hermes", version="test", profile_id="local-fake-profile"),
+            "codex_cli": ProviderConfig(enabled=False, provider_name="codex_cli", version="local-cli", profile_id="codex-local"),
+            "claude_cli": ProviderConfig(enabled=False, provider_name="claude_cli", version="local-cli", profile_id="claude-local"),
+        }
+        self.memory = memory or MemoryConfig(wiki_dir=self.runtime.wiki_dir)
         self.research = research or ResearchConfig()
         self.experimental = experimental or ExperimentalConfig()
         self.adapters = adapters or {
@@ -148,6 +173,9 @@ class AppConfig:
 
     def adapter(self, name: str) -> AdapterConfig:
         return self.adapters.setdefault(name, AdapterConfig())
+
+    def provider(self, name: str) -> ProviderConfig:
+        return self.providers.setdefault(name, ProviderConfig(provider_name=name))
 
     @property
     def database_path(self) -> str:
@@ -191,6 +219,20 @@ def _parse_scalar(value: str) -> Any:
         return value
 
 
+def reject_secret_value(field_name: str, value: str) -> None:
+    if SECRET_LIKE_RE.search(value):
+        raise ValueError(f"{field_name} must store a provider profile id, not an OAuth/API/cookie secret")
+
+
+def _apply_dataclass_section(instance: Any, data: dict[str, Any]) -> None:
+    for key in instance.__dataclass_fields__:
+        if key in data:
+            value = data[key]
+            if key.endswith("profile_id") or key == "profile_id":
+                reject_secret_value(key, str(value))
+            setattr(instance, key, value)
+
+
 def _minimal_yaml(path: Path) -> dict[str, Any]:
     """Tiny parser for the committed config.example.yaml shape; avoids PyYAML dependency."""
     if not path.exists():
@@ -229,25 +271,22 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
         if key in runtime:
             setattr(cfg.runtime, key, runtime[key])
     policy = data.get("policy", {})
-    for key in PolicyConfig.__dataclass_fields__:
-        if key in policy:
-            setattr(cfg.policy, key, policy[key])
+    _apply_dataclass_section(cfg.policy, policy)
     brain = data.get("brain", {})
-    for key in BrainConfig.__dataclass_fields__:
-        if key in brain:
-            setattr(cfg.brain, key, brain[key])
+    _apply_dataclass_section(cfg.brain, brain)
+    cfg.memory.wiki_dir = cfg.runtime.wiki_dir
     memory = data.get("memory", {})
-    for key in MemoryConfig.__dataclass_fields__:
-        if key in memory:
-            setattr(cfg.memory, key, memory[key])
+    _apply_dataclass_section(cfg.memory, memory)
     research = data.get("research", {})
-    for key in ResearchConfig.__dataclass_fields__:
-        if key in research:
-            setattr(cfg.research, key, research[key])
+    _apply_dataclass_section(cfg.research, research)
     experimental = data.get("experimental", {})
-    for key in ExperimentalConfig.__dataclass_fields__:
-        if key in experimental:
-            setattr(cfg.experimental, key, experimental[key])
+    _apply_dataclass_section(cfg.experimental, experimental)
+    providers = data.get("providers", {})
+    for name, pdata in providers.items():
+        provider = cfg.provider(name)
+        provider.provider_name = name
+        if isinstance(pdata, dict):
+            _apply_dataclass_section(provider, pdata)
     adapters = data.get("adapters", {})
     for name, adata in adapters.items():
         adapter = cfg.adapter(name)
