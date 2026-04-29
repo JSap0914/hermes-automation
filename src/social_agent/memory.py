@@ -141,9 +141,9 @@ class MemoryProvider(Protocol):
     def write_memory_item(
         self,
         *,
-        title: str,
         text: str,
         source_ids: list[str],
+        title: str | None = None,
         confidence: str = "medium",
         retention_class: str = "normal",
         allowed_retrieval_sinks: list[str] | None = None,
@@ -184,9 +184,9 @@ class WikiMemoryProvider:
     def write_memory_item(
         self,
         *,
-        title: str,
         text: str,
         source_ids: list[str],
+        title: str | None = None,
         confidence: str = "medium",
         retention_class: str = "normal",
         allowed_retrieval_sinks: list[str] | None = None,
@@ -194,8 +194,9 @@ class WikiMemoryProvider:
         ledger_action_id: str | None = None,
     ) -> MemoryItem:
         sinks = list(allowed_retrieval_sinks or ["memory"])
+        page_title = title or "memory-" + "-".join(source_ids or [new_id("memorysrc")])
         action_id = self._ensure_agent_memory_action(
-            title=title,
+            title=page_title,
             text=text,
             source_ids=source_ids,
             origin=origin,
@@ -203,7 +204,7 @@ class WikiMemoryProvider:
             allowed_sinks=sinks,
         )
         path = self.wiki.write_summary(
-            title,
+            page_title,
             text,
             source_ids=source_ids,
             confidence=confidence,

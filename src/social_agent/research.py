@@ -46,6 +46,8 @@ class ResearchSource:
 class ResearchProvider(Protocol):
     def search(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]: ...
 
+    def search_public(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]: ...
+
     def ingest_public_source(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchSource: ...
 
 
@@ -113,6 +115,9 @@ class SafePublicResearchProvider:
             sources.append(self.ingest_public_source(url=url, title=row.get("title", url), text=row.get("text", ""), trust_level=TrustLevel.UNVERIFIED))
         return sources
 
+    def search_public(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]:
+        return self.search(query, limit=limit)
+
     def ingest_public_source(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchSource:
         _reject_private_or_unsafe_url(url)
         safe_text, redacted = redact_secrets(text)
@@ -146,6 +151,9 @@ class InsaneSearchSandboxProvider:
         if self.allow_bypass_modes:
             raise ResearchError("anti-bot bypass/identity-spoofing modes are not permitted")
         return self.delegate.search(query, limit=limit)
+
+    def search_public(self, query: str | ResearchQuery, *, limit: int = 5) -> list[ResearchSource]:
+        return self.search(query, limit=limit)
 
     def ingest_public_source(self, *, url: str, title: str, text: str, trust_level: TrustLevel = TrustLevel.UNVERIFIED) -> ResearchSource:
         if not self.enabled:
