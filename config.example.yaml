@@ -12,6 +12,35 @@ policy:
   similarity_threshold: 0.82
   allow_autonomous_live: false
 
+brain:
+  provider: hermes
+  hermes_command: hermes
+  artifacts_dir: .local/artifacts
+  codex_profile_id: codex-local
+  claude_profile_id: claude-local
+
+providers:
+  codex:
+    profile_id: codex-local
+    use_local_login: true
+  claude:
+    profile_id: claude-local
+    use_local_login: true
+
+memory:
+  provider: wiki
+  wiki_dir: memory/wiki
+
+research:
+  provider: safe_public
+  allow_network: false
+  insane_search_enabled: false
+
+experimental:
+  private_session_enabled: false
+  experimental_cookie_write: false
+  anti_bot_bypass_enabled: false
+
 adapters:
   x:
     enabled: false
@@ -26,6 +55,18 @@ adapters:
       idempotency_tests_passed: false
       manual_live_enable: false
   threads:
+    enabled: false
+    live_enabled: false
+    readiness:
+      docs_reviewed: false
+      scopes_documented: false
+      mocked_tests_passed: false
+      dry_run_preview_passed: false
+      policy_wired: false
+      rate_limits_configured: false
+      idempotency_tests_passed: false
+      manual_live_enable: false
+  instagram:
     enabled: false
     live_enabled: false
     readiness:
