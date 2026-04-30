@@ -6,9 +6,12 @@ import os
 from pathlib import Path
 
 from .config import load_config
+from .doctor import run_doctor
 from .executor import Executor
+from .improvement import ImprovementProposalStore, OutcomeCollector
 from .ledger import ActionLedger
 from .memory import MemoryStore
+from .persona import render_persona_prompt
 from .pipeline import DraftPipeline
 from .storage import migrate_database
 
@@ -56,6 +59,23 @@ def main(argv: list[str] | None = None) -> int:
     import_p.add_argument("--force", action="store_true")
     import_p.add_argument("--json", action="store_true")
 
+    persona_p = sub.add_parser("persona")
+    persona_p.add_argument("--config", default=os.environ.get("SOCIAL_AGENT_CONFIG", "config.example.yaml"))
+    persona_p.add_argument("--platform", default=None)
+    persona_p.add_argument("--json", action="store_true")
+
+    outcome_p = sub.add_parser("record-outcome")
+    outcome_p.add_argument("--db", default=os.environ.get("SOCIAL_AGENT_DB", ".local/social_agent.sqlite3"))
+    outcome_p.add_argument("--action-id", required=True)
+    outcome_p.add_argument("--metric", action="append", default=[], help="key=value metric; repeatable")
+    outcome_p.add_argument("--notes", default="")
+    outcome_p.add_argument("--json", action="store_true")
+
+    improve_p = sub.add_parser("propose-improvement")
+    improve_p.add_argument("--db", default=os.environ.get("SOCIAL_AGENT_DB", ".local/social_agent.sqlite3"))
+    improve_p.add_argument("--title", default="engagement-learning")
+    improve_p.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     if args.command == "migrate":
         migrate_database(args.db)
@@ -67,7 +87,8 @@ def main(argv: list[str] | None = None) -> int:
         migrate_database(args.db)
         missing = [name for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "X_BEARER_TOKEN", "THREADS_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN") if not os.environ.get(name)]
         adapters = {name: ("ready" if cfg.adapter(name).can_live else "live disabled/not ready") for name in ("x", "threads", "instagram", "discord", "telegram")}
-        payload = {"ok": True, "command": "doctor", "database": str(args.db), "credentials": f"missing: {', '.join(missing) if missing else 'none'}", "live": adapters, "disabled": [k for k, v in adapters.items() if "disabled" in v or "not ready" in v]}
+        diagnosis = run_doctor(cfg)
+        payload = {"ok": diagnosis["ok"], "command": "doctor", "database": str(args.db), "credentials": f"missing: {', '.join(missing) if missing else 'none'}", "live": adapters, "disabled": [k for k, v in adapters.items() if "disabled" in v or "not ready" in v], "checks": diagnosis["checks"]}
         _emit(payload, True)
         return 0
     if args.command == "run":
@@ -90,6 +111,27 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "import-memory":
         count = MemoryStore(ActionLedger(args.db), "memory/wiki").import_bundle(args.input, force=args.force)
         _emit({"ok": True, "command": "import-memory", "imported": count}, True)
+        return 0
+    if args.command == "persona":
+        cfg = load_config(args.config)
+        _emit({"ok": True, "command": "persona", **render_persona_prompt(cfg, platform=args.platform)}, True)
+        return 0
+    if args.command == "record-outcome":
+        metrics: dict[str, object] = {}
+        for pair in args.metric:
+            if "=" not in pair:
+                raise SystemExit(f"invalid --metric {pair!r}; expected key=value")
+            key, value = pair.split("=", 1)
+            try:
+                metrics[key] = float(value)
+            except ValueError:
+                metrics[key] = value
+        outcome = OutcomeCollector(ActionLedger(args.db)).record(action_id=args.action_id, metrics=metrics, notes=args.notes)
+        _emit({"ok": True, "command": "record-outcome", "outcome_id": outcome.outcome_id, "action_id": outcome.action_id}, True)
+        return 0
+    if args.command == "propose-improvement":
+        proposal = ImprovementProposalStore(ActionLedger(args.db)).propose_from_outcomes(title=args.title)
+        _emit({"ok": True, "command": "propose-improvement", "proposal_id": proposal.proposal_id, "status": proposal.status}, True)
         return 0
     return 2
 

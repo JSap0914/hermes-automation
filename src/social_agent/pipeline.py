@@ -8,6 +8,7 @@ from .config import AppConfig
 from .ledger import ActionLedger
 from .memory import MemoryCompiler, WikiMemory
 from .models import ActionEnvelope, ActionType, Platform, Sink, SourceProvenance, SourceType, TrustLevel, make_action, new_id, utc_now
+from .persona import load_persona
 from .policy import PolicyGate, similarity_ratio
 
 
@@ -48,11 +49,14 @@ class PipelineResult:
         return self.envelope.action_id if self.envelope else None
 
     def generate_korean_drafts(self, *, tone: str, count: int) -> "PipelineResult":
+        persona = load_persona(self.pipeline.config)
         topic = (self.source_title or self.source_text or "새로운 개발 소식").strip()[:80]
+        voice = tone or persona.voice
+        prefix = "" if voice == "casual_comedic" else f"[{voice}] "
         self.drafts = [
-            f"{topic}: 오늘의 개발자 간식 같은 소식. 버그는 안 고쳐졌지만 기분은 컴파일됨 😄",
-            f"오픈소스 뉴스 봤는데 {topic} 이거 약간 '월요일인데 빌드 성공' 같은 희귀템이네요.",
-            f"AI/개발 밈 감성으로 요약하면: {topic} — 신기함 70%, 생산성 핑계 30%.",
+            f"{prefix}{topic}: 오늘의 개발자 간식 같은 소식. 버그는 안 고쳐졌지만 기분은 컴파일됨 😄",
+            f"{prefix}오픈소스 뉴스 봤는데 {topic} 이거 약간 '월요일인데 빌드 성공' 같은 희귀템이네요.",
+            f"{prefix}AI/개발 밈 감성으로 요약하면: {topic} — 신기함 70%, 생산성 핑계 30%.",
         ][:count]
         return self
 
@@ -60,7 +64,17 @@ class PipelineResult:
         if not self.drafts:
             self.generate_korean_drafts(tone="casual_comedic", count=1)
         provenance = SourceProvenance(SourceType.PUBLIC_WEB, TrustLevel.VERIFIED, (Sink.MEMORY, Sink.DRAFT, Sink.PUBLIC_POST))
-        env = make_action(action_type=ActionType.PUBLISH_POST, platform=platform, text=self.drafts[0], source_ids=[self.source_id or new_id("src")], provenance=provenance, account_or_channel_id=f"{platform}-dry-run", created_by="pipeline")
+        persona = load_persona(self.pipeline.config)
+        env = make_action(
+            action_type=ActionType.PUBLISH_POST,
+            platform=platform,
+            text=self.drafts[0],
+            source_ids=[self.source_id or new_id("src")],
+            provenance=provenance,
+            account_or_channel_id=f"{platform}-dry-run",
+            created_by="pipeline",
+            metadata={"persona_version": persona.version, "persona_digest": persona.digest, "voice": persona.voice},
+        )
         env = self.pipeline.policy.apply(env)
         self.pipeline.ledger.create_action(env, actor="pipeline")
         self.envelope = env

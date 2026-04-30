@@ -90,6 +90,26 @@ CREATE TABLE IF NOT EXISTS memory_items (
   allowed_retrieval_sinks_json TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS outcome_events (
+  outcome_id TEXT PRIMARY KEY,
+  action_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  metrics_json TEXT NOT NULL,
+  notes TEXT,
+  collected_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS improvement_proposals (
+  proposal_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  evidence_json TEXT NOT NULL,
+  suggested_update TEXT NOT NULL,
+  risk TEXT NOT NULL,
+  rollback_path TEXT NOT NULL,
+  target_path TEXT NOT NULL,
+  ledger_action_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_tasks (
   task_id TEXT PRIMARY KEY,
   action_id TEXT NOT NULL,
@@ -272,6 +292,34 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
           created_at TEXT NOT NULL,
           PRIMARY KEY (group_id, action_id),
           UNIQUE (group_id, sequence_index)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS outcome_events (
+          outcome_id TEXT PRIMARY KEY,
+          action_id TEXT NOT NULL,
+          platform TEXT NOT NULL,
+          metrics_json TEXT NOT NULL,
+          notes TEXT,
+          collected_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS improvement_proposals (
+          proposal_id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          evidence_json TEXT NOT NULL,
+          suggested_update TEXT NOT NULL,
+          risk TEXT NOT NULL,
+          rollback_path TEXT NOT NULL,
+          target_path TEXT NOT NULL,
+          ledger_action_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
         )
         """
     )

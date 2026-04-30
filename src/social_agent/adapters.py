@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import json
+import os
+import re
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -10,6 +15,25 @@ from .models import ActionEnvelope, ActionType, ApprovalState, Platform
 
 class AdapterError(RuntimeError):
     pass
+
+
+SAFE_ENV_RE = re.compile(r"[^A-Z0-9_]")
+
+
+class EnvProfileCredentialResolver:
+    """Resolve a profile label to a bearer token at runtime without persistence."""
+
+    def __init__(self, *, prefix: str = "SOCIAL_AGENT_CREDENTIAL_") -> None:
+        self.prefix = prefix
+
+    def resolve(self, profile_id: str | None) -> str:
+        if not profile_id:
+            raise AdapterError("credential profile id is required for live HTTP")
+        env_name = self.prefix + SAFE_ENV_RE.sub("_", profile_id.upper())
+        token = os.environ.get(env_name)
+        if not token:
+            raise AdapterError(f"credential profile {profile_id} is not available in environment")
+        return token
 
 
 @dataclass
@@ -41,6 +65,51 @@ class FakeSocialHttpTransport:
     def post(self, endpoint: str, payload: dict[str, Any], *, idempotency_key: str, correlation_id: str | None = None) -> dict[str, Any]:
         self.calls.append({"endpoint": endpoint, "payload": payload, "idempotency_key": idempotency_key, "correlation_id": correlation_id})
         return {"ok": True, "remote_id": f"fake-{len(self.calls)}", "endpoint": endpoint}
+
+
+class UrllibSocialHttpTransport:
+    """Small official-API HTTP boundary used only when explicitly configured.
+
+    Tests/default runtime use FakeSocialHttpTransport. This transport resolves a
+    bearer token from an environment-backed profile label at call time, sends it
+    to the remote API, and never returns/persists the token in result payloads.
+    """
+
+    def __init__(self, *, base_url: str, resolver: EnvProfileCredentialResolver | None = None, timeout_seconds: int = 30) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.resolver = resolver or EnvProfileCredentialResolver()
+        self.timeout_seconds = timeout_seconds
+        self.calls: list[dict[str, Any]] = []
+
+    @property
+    def write_count(self) -> int:
+        return len(self.calls)
+
+    def post(self, *, platform: str, endpoint: str, payload: dict[str, Any], headers: dict[str, str]):
+        profile_id = headers.get("X-Credential-Profile")
+        token = self.resolver.resolve(profile_id)
+        request_headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "Idempotency-Key": headers.get("Idempotency-Key", ""),
+        }
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(self.base_url + endpoint, data=body, headers=request_headers, method="POST")
+        self.calls.append({"method": "POST", "platform": platform, "endpoint": endpoint, "payload": dict(payload), "credential_profile_id": profile_id})
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:  # nosec - explicit live transport only
+                response_body = response.read().decode("utf-8") or "{}"
+                try:
+                    parsed = json.loads(response_body)
+                except json.JSONDecodeError:
+                    parsed = {"body": response_body}
+                return FakeSocialHttpResponse(int(response.status), parsed)
+        except urllib.error.HTTPError as exc:
+            try:
+                parsed = json.loads(exc.read().decode("utf-8") or "{}")
+            except Exception:
+                parsed = {"error": "http_error"}
+            return FakeSocialHttpResponse(int(exc.code), parsed)
 
 
 class SideEffectAdapter(Protocol):

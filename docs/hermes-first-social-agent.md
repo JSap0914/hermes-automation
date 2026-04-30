@@ -39,4 +39,17 @@ Multi-post social output is represented as an `action_group`, never as one opaqu
 - failure policy is `block_dependents_keep_completed_posts`: already completed external posts are not rolled back, and dependent unpublished children are blocked in the ledger.
 
 This means X/Threads thread bursts and multi-platform campaign drops are prepared together, audited together, and approval-gated together, while actual live execution remains ledger-serial for dependent replies because social platforms do not provide cross-post atomic transactions.
+## Persona and supervised self-improvement
+
+Persona is now explicit config, not hidden prompt text. `config.example.yaml` contains a `persona` section with name, language, voice, humor/sarcasm levels, and a `voice_guide_path`. `python -m social_agent persona --platform x` renders the prompt context and digest that can be attached to Hermes/Codex/Claude tasks and stored in ledger action metadata.
+
+Self-improvement is supervised by design:
+
+1. Outcomes are recorded against existing ledger actions with `record-outcome` or `OutcomeCollector`.
+2. `propose-improvement` creates a staged Markdown proposal under `memory/wiki/proposed-learnings/` and a row in `improvement_proposals`.
+3. Promotion to `voice-guide.md` requires an `agent_memory_write` ledger action that has been reviewed/completed. No source or engagement metric can rewrite the active voice guide directly.
+
+## Real HTTP adapter boundary
+
+The default test/runtime transport is still fake and produces no network writes. A real official-API boundary exists as `UrllibSocialHttpTransport`, but it must be explicitly injected/configured for manual live readiness work. It resolves bearer tokens from environment variables named from profile labels, for example `SOCIAL_AGENT_CREDENTIAL_X_LOCAL` for profile `x-local`, and records only the profile label in local audit data.
 

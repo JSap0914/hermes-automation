@@ -30,6 +30,10 @@ class AdapterConfig:
     allowed_users: list[str] = field(default_factory=list)
     owner_ids: list[str] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        if self.credential_profile_id:
+            reject_secret_value("adapter.credential_profile_id", self.credential_profile_id)
+
     def ready_for_live(self) -> bool:
         required = [
             "docs_reviewed",
@@ -71,6 +75,24 @@ class PolicyConfig:
 
 
 @dataclass(slots=True)
+class PersonaConfig:
+    name: str = "Hermes Social Agent"
+    profile_path: str = "memory/wiki/persona.yaml"
+    voice_guide_path: str = "memory/wiki/voice-guide.md"
+    language: str = "ko"
+    voice: str = "casual_comedic"
+    humor_level: float = 0.7
+    sarcasm_level: float = 0.2
+    profanity_level: str = "mild"
+    version: str = "default-v1"
+    require_approval_for_updates: bool = True
+
+    def __post_init__(self) -> None:
+        for field_name in ("name", "profile_path", "voice_guide_path", "language", "voice", "profanity_level", "version"):
+            reject_secret_value(f"persona.{field_name}", str(getattr(self, field_name)))
+
+
+@dataclass(slots=True)
 class BrainConfig:
     provider: str = "fake_hermes"
     provider_profile_id: str = "local-fake-profile"
@@ -87,6 +109,8 @@ class ProviderConfig:
     provider_name: str = ""
     version: str = "unknown"
     profile_id: str = ""
+    command: list[str] = field(default_factory=list)
+    timeout_seconds: int = 1800
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -138,6 +162,7 @@ class ExperimentalConfig:
 class AppConfig:
     runtime: RuntimeConfig
     policy: PolicyConfig
+    persona: PersonaConfig
     brain: BrainConfig
     providers: dict[str, ProviderConfig]
     memory: MemoryConfig
@@ -155,6 +180,7 @@ class AppConfig:
         paused: bool = False,
         runtime: RuntimeConfig | None = None,
         policy: PolicyConfig | None = None,
+        persona: PersonaConfig | None = None,
         brain: BrainConfig | None = None,
         providers: dict[str, ProviderConfig] | None = None,
         memory: MemoryConfig | None = None,
@@ -168,6 +194,7 @@ class AppConfig:
         if database_path is not None:
             self.runtime.database_path = str(database_path)
         self.policy = policy or PolicyConfig()
+        self.persona = persona or PersonaConfig()
         self.brain = brain or BrainConfig()
         self.providers = providers or {
             "fake_hermes": ProviderConfig(enabled=True, provider_name="fake_hermes", version="test", profile_id="local-fake-profile"),
@@ -290,6 +317,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
             setattr(cfg.runtime, key, runtime[key])
     policy = data.get("policy", {})
     _apply_dataclass_section(cfg.policy, policy)
+    persona = data.get("persona", {})
+    _apply_dataclass_section(cfg.persona, persona)
     brain = data.get("brain", {})
     _apply_dataclass_section(cfg.brain, brain)
     cfg.memory.wiki_dir = cfg.runtime.wiki_dir
@@ -313,6 +342,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
         if isinstance(adata, dict):
             for key in ("enabled", "live_enabled", "credential_profile_id", "artifact_dir", "allowed_channels", "allowed_users", "owner_ids"):
                 if key in adata:
+                    if key == "credential_profile_id" and adata[key]:
+                        reject_secret_value(f"adapters.{name}.credential_profile_id", str(adata[key]))
                     setattr(adapter, key, adata[key])
             if isinstance(adata.get("readiness"), dict):
                 adapter.readiness.update(adata["readiness"])

@@ -6,32 +6,23 @@ runtime:
   wiki_dir: memory/wiki
   safe_mode: true
 
-
-brain:
-  enabled: true
-  artifact_dir: .local/social_agent/artifacts/brain
-  # Local Hermes CLI wrapper. Prompts are passed through stdin; only profile ids and artifact paths are stored.
-  hermes_command: ["hermes", "run"]
-
-providers:
-  codex_cli:
-    profile_id: codex-local
-    command: ["codex", "exec"]
-    timeout_seconds: 1800
-  claude_cli:
-    profile_id: claude-local
-    command: ["claude", "--print"]
-    timeout_seconds: 1800
-  hermes:
-    profile_id: hermes-local
-    command: ["hermes", "run"]
-    timeout_seconds: 1800
-
 policy:
   platform_policy_version: "2026-04-28"
   max_post_chars: 280
   similarity_threshold: 0.82
   allow_autonomous_live: false
+
+persona:
+  name: "Hermes Social Agent"
+  profile_path: memory/wiki/persona.yaml
+  voice_guide_path: memory/wiki/voice-guide.md
+  language: ko
+  voice: casual_comedic
+  humor_level: 0.7
+  sarcasm_level: 0.2
+  profanity_level: mild
+  version: default-v1
+  require_approval_for_updates: true
 
 brain:
   provider: fake_hermes
@@ -42,27 +33,54 @@ brain:
 providers:
   fake_hermes:
     enabled: true
+    provider_name: fake_hermes
     version: test
     profile_id: local-fake-profile
+    command: ["fake-hermes", "run"]
+    timeout_seconds: 1800
+  hermes:
+    enabled: false
+    provider_name: hermes
+    version: local-cli
+    profile_id: hermes-local
+    command: ["hermes", "run"]
+    timeout_seconds: 1800
   codex_cli:
     enabled: false
+    provider_name: codex_cli
     version: local-cli
     profile_id: codex-local
+    command: ["codex", "exec"]
+    timeout_seconds: 1800
   claude_cli:
     enabled: false
+    provider_name: claude_cli
     version: local-cli
     profile_id: claude-local
+    command: ["claude", "--print"]
+    timeout_seconds: 1800
 
 memory:
-  provider: markdown_wiki
+  provider: wiki
+  provider_profile_id: local-wiki
   wiki_dir: memory/wiki
+  require_ledger_for_agent_writes: true
 
 research:
-  provider: public_sources
+  provider: safe_public
+  provider_profile_id: public-default
   allow_authenticated_scraping: false
+  allow_cookie_browsing: false
+  insane_search_enabled: false
+  allow_bypass_modes: false
+
+messaging:
+  hermes_gateway_enabled: false
+  agent_messenger_enabled: false
+  provider_profile_id: messaging-default
+  allow_desktop_token_extraction: false
 
 experimental:
-  insane_search_enabled: false
   private_session_enabled: false
   experimental_cookie_write: false
 
@@ -118,29 +136,6 @@ adapters:
     enabled: true
     live_enabled: false
     owner_ids: ["owner"]
-
-memory:
-  provider: wiki
-  provider_profile_id: local-wiki
-  require_ledger_for_agent_writes: true
-
-research:
-  provider: safe_public
-  provider_profile_id: public-default
-  allow_authenticated_scraping: false
-  allow_cookie_browsing: false
-  insane_search_enabled: false
-  allow_bypass_modes: false
-
-messaging:
-  hermes_gateway_enabled: false
-  agent_messenger_enabled: false
-  provider_profile_id: messaging-default
-  allow_desktop_token_extraction: false
-
-experimental:
-  private_session_enabled: false
-  experimental_cookie_write: false
 
 agents:
   allowed:
